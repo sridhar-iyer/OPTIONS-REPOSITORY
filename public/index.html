@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Neev Trade Lab — Pre-Trade Logic Gate &amp; Post-Trade Socratic Coach</title>
+  <title>Neev Trade Lab v0.2 — Proof-Carrying Pre-Trade Gate &amp; Dual-Mode Coach</title>
   <style>
     :root {
       --bg: #0b1019;
@@ -36,13 +36,21 @@
     }
     .pill.ok { border-color: rgba(34,197,94,0.45); color: #86efac; }
     .pill.warn { border-color: rgba(245,158,11,0.5); color: #fcd34d; }
+    .pill.bad { border-color: rgba(239,68,68,0.65); color: #fca5a5; background: rgba(239,68,68,0.14); }
+    .mode-banner {
+      display: none; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 22px; font-size: 13px;
+    }
+    .mode-banner.live {
+      background: rgba(239,68,68,0.16); border-bottom: 1px solid rgba(239,68,68,0.6); color: #fecaca;
+    }
     .auth-notice {
       display: none; align-items: center; justify-content: space-between; gap: 12px;
       padding: 10px 22px; background: rgba(245,158,11,0.14);
       border-bottom: 1px solid rgba(245,158,11,0.45); font-size: 13px; color: #fde68a;
     }
     nav.tabs {
-      display: flex; gap: 6px; padding: 10px 22px 0;
+      display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 22px 0;
       background: #0f1624; border-bottom: 1px solid var(--border);
     }
     nav.tabs button {
@@ -57,7 +65,7 @@
     .grid-2 { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; }
     @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
     .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
-    .card h2 { margin: 0 0 12px; font-size: 15px; color: #f8fafc; display: flex; justify-content: space-between; align-items: center; }
+    .card h2 { margin: 0 0 12px; font-size: 15px; color: #f8fafc; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
     .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
     .btn {
       background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
@@ -120,23 +128,26 @@
 <body>
 <header>
   <div class="brand">
-    <h1>Neev Trade Lab <span style="color:var(--accent);font-weight:400;">| Paper-Trading Understanding App</span></h1>
-    <span class="sub">Equities &amp; Options · Pre-Trade Logic Gate · Paper Blotter &amp; Broker CSV Import · Post-Trade Socratic Autopsy</span>
+    <h1>Neev Trade Lab <span style="color:var(--accent);font-weight:400;">v0.2 | Proof-Carrying Trading Cockpit</span></h1>
+    <span class="sub">PAPER ⇄ LIVE Dual-Mode · Proof-Carrying BrokerAdapter · Lorenzen Commitment Store · Multi-Leg Spread Audit</span>
   </div>
   <div class="status-pills">
-    <span id="pillSafety" class="pill ok">PAPER-ONLY LOCKED</span>
+    <span id="pillMode" class="pill ok">MODE: PAPER SANDBOX</span>
+    <button id="btnToggleMode" class="btn sm">Arm LIVE Mode</button>
     <span id="pillAuth" class="pill warn">Guest Preview (Sign in to Save)</span>
     <button id="btnSignIn" class="btn sm primary">Sign in with Google</button>
     <button id="btnSignOut" class="btn sm" style="display:none;">Sign Out</button>
   </div>
 </header>
 
+<div id="modeBanner" class="mode-banner" role="status"></div>
 <div id="authNoticeBanner" class="auth-notice" role="alert"></div>
 
 <nav class="tabs">
-  <button class="active" data-tab="gateTab">1. Pre-Trade Logic Gate</button>
-  <button data-tab="blotterTab">2. Paper Blotter &amp; Broker Import</button>
-  <button data-tab="autopsyTab">3. Post-Trade Autopsy &amp; ROI Scoreboard</button>
+  <button class="active" data-tab="gateTab">1. Pre-Trade Proof Gate</button>
+  <button data-tab="blotterTab">2. Dual-Mode Blotter &amp; Broker Sync</button>
+  <button data-tab="autopsyTab">3. Post-Trade Autopsy &amp; ROI</button>
+  <button data-tab="commitmentsTab">4. Commitment Store &amp; Graduation Gate</button>
 </nav>
 
 <main>
@@ -152,8 +163,17 @@
 
     <div class="grid-2">
       <div class="card">
-        <h2>Trade Plan Inputs <span class="muted">Equities &amp; Options</span></h2>
+        <h2>Trade Plan &amp; Broker Venue <span class="muted">Equities &amp; Options</span></h2>
         <div class="form-grid">
+          <label class="field">Broker Adapter Venue
+            <select id="f_venue">
+              <option value="paper_ledger">Paper Ledger (Instant)</option>
+              <option value="thinkorswim">ThinkOrSwim / Schwab (Sync)</option>
+              <option value="alpaca_paper">Alpaca Paper (Paper-Locked)</option>
+              <option value="ibkr">Interactive Brokers (Sync)</option>
+              <option value="tastytrade">Tastytrade (Sync)</option>
+            </select>
+          </label>
           <label class="field">Symbol <input id="f_symbol" value="AAPL" maxlength="16" /></label>
           <label class="field">Strategy
             <select id="f_strategy">
@@ -191,7 +211,7 @@
         </div>
 
         <div style="margin-top:12px;">
-          <label class="field">Written Pre-Trade Thesis &amp; Invalidation Reason
+          <label class="field">Written Pre-Trade Thesis &amp; Popperian Falsification Condition
             <textarea id="f_thesis" rows="2" maxlength="1000">Breakout above 50-day consolidation on rising volume; invalidated if daily close breaks below 189 support.</textarea>
           </label>
         </div>
@@ -212,14 +232,14 @@
         </div>
 
         <div style="margin-top:14px;">
-          <button class="btn primary" id="btnEvaluateGate">Run Pre-Trade Logic Gate</button>
+          <button class="btn primary" id="btnEvaluateGate">Compile Sealed OrderProofEnvelope</button>
         </div>
       </div>
 
       <div class="card">
-        <h2>Verification Verdict <span id="verdictProofHash" class="muted mono"></span></h2>
+        <h2>OrderProofEnvelope &amp; Gate Verdict <span id="verdictProofHash" class="muted mono"></span></h2>
         <div id="verdictContainer">
-          <div class="muted">Evaluate a trade plan to inspect Kleene K3 completeness, exact payoff math, active defeaters, and Steel-Man counter-thesis.</div>
+          <div class="muted">Compile a trade plan to inspect Kleene K3 completeness, Commitment Store contradictions, exact payoff math, and Steel-Man counter-thesis.</div>
         </div>
       </div>
     </div>
@@ -228,38 +248,40 @@
   <section id="blotterTab" class="tab-pane">
     <div class="grid-2">
       <div class="card">
-        <h2>Broker Paper CSV Importer</h2>
+        <h2>Broker Fill Importer (ThinkOrSwim Multi-Leg &amp; Equities)</h2>
         <div class="presets">
           <span class="muted" style="align-self:center;">1-Click Sample Imports:</span>
-          <button class="btn sm" data-sample-csv="sample_thinkorswim.csv">ThinkOrSwim / Schwab</button>
-          <button class="btn sm" data-sample-csv="sample_ibkr.csv">Interactive Brokers (IBKR)</button>
+          <button class="btn sm primary" data-sample-csv="sample_thinkorswim_multileg.csv">ThinkOrSwim Multi-Leg Spreads</button>
+          <button class="btn sm" data-sample-csv="sample_thinkorswim.csv">ThinkOrSwim Single-Leg</button>
+          <button class="btn sm" data-sample-csv="sample_ibkr.csv">IBKR</button>
           <button class="btn sm" data-sample-csv="sample_tastytrade.csv">Tastytrade</button>
         </div>
-        <textarea id="csvPasteArea" rows="4" placeholder="Paste ThinkOrSwim, IBKR, Tastytrade, Robinhood, or Generic CSV here..."></textarea>
+        <textarea id="csvPasteArea" rows="4" placeholder="Paste ThinkOrSwim (single or multi-leg vertical/iron condor), IBKR, Tastytrade, Robinhood, or Generic CSV here..."></textarea>
         <div style="margin-top:8px; display:flex; gap:10px; align-items:center;">
-          <button class="btn primary sm" id="btnImportCsv">Import CSV into Paper Ledger</button>
-          <span class="muted">Unplanned broker fills are auto-flagged as OVERRIDDEN for audit.</span>
+          <button class="btn primary sm" id="btnImportCsv">Import CSV under Active Mode</button>
+          <span class="muted">Groups simultaneous ToS option legs into spreads &amp; condors automatically.</span>
         </div>
       </div>
 
       <div class="card">
-        <h2>Alpaca Paper Trading Connector</h2>
-        <div id="alpacaInfoBox" class="muted" style="margin-bottom:10px;">Checking paper-trading connector...</div>
+        <h2>Proof-Carrying BrokerAdapter Status</h2>
+        <div id="alpacaInfoBox" class="muted" style="margin-bottom:10px;">Checking broker adapter guardrails...</div>
         <p class="muted">
-          Safety lock enforced: live brokerage hosts are permanently rejected so paper tests can never touch real funds.
+          All venues enforce <b>OrderProofEnvelope</b> verification (tamper-evident hash, Kleene K3 completeness, idempotent client order ID, Lorenzen Commitment Store check, and read-only live safety lock).
         </p>
       </div>
     </div>
 
     <div class="card">
-      <h2>Personal Paper Trade Blotter (Open &amp; Closed)</h2>
+      <h2>Personal Dual-Mode Trade Blotter (PAPER &amp; LIVE)</h2>
       <div style="overflow-x:auto;">
         <table>
           <thead>
             <tr>
+              <th>Mode</th>
               <th>Symbol</th>
               <th>Strategy</th>
-              <th>Source</th>
+              <th>Venue</th>
               <th>Gate</th>
               <th>Qty</th>
               <th>Entry</th>
@@ -271,7 +293,7 @@
             </tr>
           </thead>
           <tbody id="blotterBody">
-            <tr><td colspan="11" class="muted">Sign in with Google to view and save your personal paper trade blotter.</td></tr>
+            <tr><td colspan="12" class="muted">Sign in with Google to view and save your personal PAPER &amp; LIVE blotter.</td></tr>
           </tbody>
         </table>
       </div>
@@ -279,6 +301,12 @@
   </section>
 
   <section id="autopsyTab" class="tab-pane">
+    <div class="presets">
+      <span class="muted" style="align-self:center;">Scoreboard Mode Filter:</span>
+      <button class="btn sm primary" data-sb-mode="ALL">ALL</button>
+      <button class="btn sm" data-sb-mode="PAPER">PAPER Only</button>
+      <button class="btn sm" data-sb-mode="LIVE">LIVE Only</button>
+    </div>
     <div class="grid-2">
       <div class="card">
         <h2>Aligned vs. Overridden ROI Scoreboard <span class="muted">Empirical Hypothesis Test</span></h2>
@@ -288,11 +316,26 @@
       </div>
 
       <div class="card">
-        <h2>Repeat Mistake Radar <span class="muted">Trade Memory</span></h2>
+        <h2>Repeat Mistake Radar <span class="muted">Cross-Mode Trade Memory</span></h2>
         <div id="repeatRadarBox" class="muted">Close &amp; audit trades to populate recurring mistake tracking.</div>
 
         <h2 style="margin-top:18px;">Post-Trade Socratic Autopsy &amp; Debrief</h2>
-        <div id="autopsyDetailBox" class="muted">Select a closed trade from the Paper Blotter (click <b>Autopsy</b>) to inspect Toulmin Warrants, Socratic Elenchus questions, and run a Socratic Debrief.</div>
+        <div id="autopsyDetailBox" class="muted">Select a closed trade from the Blotter (click <b>Autopsy</b>) to inspect Toulmin Warrants, Socratic Elenchus questions, and run a Socratic Debrief.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="commitmentsTab" class="tab-pane">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Lorenzen Personal Commitment Store <span class="muted">Enforced Pre-Wire</span></h2>
+        <div class="muted" style="margin-bottom:10px;">Toggle your active trading commitments below. Every outgoing OrderProofEnvelope checks for contradictions against these rules.</div>
+        <div id="commitmentsList"></div>
+      </div>
+
+      <div class="card">
+        <h2>Paper-to-Live Graduation Gate <span class="muted">Promote on Proof · Demote on Tilt</span></h2>
+        <div id="graduationGateBox" class="muted">Evaluating paper discipline and live tilt status...</div>
       </div>
     </div>
   </section>

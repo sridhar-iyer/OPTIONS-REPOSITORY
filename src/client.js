@@ -17,12 +17,8 @@ const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 const auth = getAuth(app);
 
 const OperationType = {
-  CREATE: 'create',
-  UPDATE: 'update',
-  DELETE: 'delete',
-  LIST: 'list',
-  GET: 'get',
-  WRITE: 'write',
+  CREATE: 'create', UPDATE: 'update', DELETE: 'delete',
+  LIST: 'list', GET: 'get', WRITE: 'write',
 };
 
 function handleFirestoreError(error, operationType, path) {
@@ -47,8 +43,15 @@ function handleFirestoreError(error, operationType, path) {
 let currentUser = null;
 let unsubTrades = null;
 let unsubPlans = null;
+let unsubCommitments = null;
+
+let activeMode = 'PAPER'; // 'PAPER' | 'LIVE'
+let liveArmed = false;
+let scoreboardModeFilter = 'ALL'; // 'ALL' | 'PAPER' | 'LIVE'
+
+let defaultCommitments = [];
+let userCommitmentsMap = new Map();
 let cachedTrades = [];
-let cachedPlans = [];
 let lastPlan = null;
 let lastVerdict = null;
 
@@ -59,6 +62,20 @@ function toast(msg) {
   el.style.display = 'block';
   clearTimeout(el._t);
   el._t = setTimeout(() => { el.style.display = 'none'; }, 4000);
+}
+
+function getEffectiveCommitments() {
+  return defaultCommitments.map((d) => {
+    const saved = userCommitmentsMap.get(d.key);
+    return saved ? { ...d, ...saved } : { ...d };
+  });
+}
+
+function getTodayRealizedR() {
+  const today = new Date().toISOString().slice(0, 10);
+  return cachedTrades
+    .filter((t) => t.status === 'CLOSED' && (t.mode || 'PAPER') === activeMode && String(t.closedAt || '').startsWith(today))
+    .reduce((acc, t) => acc + Number(t.rMultiple || 0), 0);
 }
 
 function showSignInFallback(reason) {
@@ -100,6 +117,55 @@ async function ensureSignedIn() {
   }
 }
 
+function updateModeUI() {
+  const banner = document.getElementById('modeBanner');
+  const pill = document.getElementById('pillMode');
+  const btnToggle = document.getElementById('btnToggleMode');
+  const venueSel = document.getElementById('f_venue');
+
+  if (activeMode === 'LIVE') {
+    banner.style.display = 'flex';
+    banner.className = 'mode-banner live';
+    banner.innerHTML = `
+      <span><b>LIVE CAPITAL MODE ARMED</b> — Pre-Trade Logic Gate + Read-Only Broker Fill Sync (Automated live order firing remains locked in v0.2).</span>
+      <button class="btn sm good" id="btnReturnPaperInline">Return to PAPER Mode</button>
+    `;
+    document.getElementById('btnReturnPaperInline').addEventListener('click', () => setMode('PAPER'));
+    pill.textContent = 'MODE: LIVE (READ-ONLY SYNC)';
+    pill.className = 'pill bad';
+    btnToggle.textContent = 'Switch to PAPER';
+    if (venueSel && venueSel.value === 'paper_ledger') venueSel.value = 'thinkorswim';
+  } else {
+    banner.style.display = 'none';
+    pill.textContent = 'MODE: PAPER SANDBOX';
+    pill.className = 'pill ok';
+    btnToggle.textContent = 'Arm LIVE Mode';
+    if (venueSel) venueSel.value = 'paper_ledger';
+  }
+  evaluateGate();
+}
+
+function setMode(targetMode) {
+  if (targetMode === 'LIVE') {
+    const typed = window.prompt(
+      '2-Step Arming Confirmation: Type LIVE to switch to LIVE CAPITAL mode (Pre-Trade Gate + Read-Only ThinkOrSwim/Broker Fill Sync):',
+      '',
+    );
+    if (String(typed || '').trim().toUpperCase() !== 'LIVE') {
+      toast('LIVE mode not armed — staying safely in PAPER mode.');
+      return;
+    }
+    activeMode = 'LIVE';
+    liveArmed = true;
+    toast('LIVE CAPITAL mode armed (Read-Only Fill Sync).');
+  } else {
+    activeMode = 'PAPER';
+    liveArmed = false;
+    toast('Switched safely to PAPER SANDBOX mode.');
+  }
+  updateModeUI();
+}
+
 function updateAuthUI(user) {
   const pill = document.getElementById('pillAuth');
   const btnIn = document.getElementById('btnSignIn');
@@ -123,18 +189,19 @@ onAuthStateChanged(auth, (user) => {
 
   if (unsubTrades) { unsubTrades(); unsubTrades = null; }
   if (unsubPlans) { unsubPlans(); unsubPlans = null; }
+  if (unsubCommitments) { unsubCommitments(); unsubCommitments = null; }
 
   if (!user) {
     cachedTrades = [];
-    cachedPlans = [];
+    userCommitmentsMap = new Map();
     renderBlotter();
+    renderCommitments();
     refreshScoreboard();
     return;
   }
 
-  const tradesQ = query(collection(db, 'paperTrades'), where('ownerId', '==', user.uid));
   unsubTrades = onSnapshot(
-    tradesQ,
+    query(collection(db, 'paperTrades'), where('ownerId', '==', user.uid)),
     (snap) => {
       cachedTrades = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
@@ -143,18 +210,31 @@ onAuthStateChanged(auth, (user) => {
       refreshScoreboard();
     },
     (err) => {
-      try { handleFirestoreError(err, OperationType.LIST, 'paperTrades'); } catch (e) { toast('Permission error loading trades.'); }
+      try { handleFirestoreError(err, OperationType.LIST, 'paperTrades'); } catch { toast('Permission error loading trades.'); }
     },
   );
 
-  const plansQ = query(collection(db, 'tradePlans'), where('ownerId', '==', user.uid));
   unsubPlans = onSnapshot(
-    plansQ,
+    query(collection(db, 'tradePlans'), where('ownerId', '==', user.uid)),
+    () => {},
+    (err) => {
+      try { handleFirestoreError(err, OperationType.LIST, 'tradePlans'); } catch { /* logged */ }
+    },
+  );
+
+  unsubCommitments = onSnapshot(
+    query(collection(db, 'commitments'), where('ownerId', '==', user.uid)),
     (snap) => {
-      cachedPlans = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      userCommitmentsMap = new Map();
+      snap.docs.forEach((d) => {
+        const data = d.data();
+        if (data?.key) userCommitmentsMap.set(data.key, data);
+      });
+      renderCommitments();
+      evaluateGate();
     },
     (err) => {
-      try { handleFirestoreError(err, OperationType.LIST, 'tradePlans'); } catch (e) { /* logged */ }
+      try { handleFirestoreError(err, OperationType.LIST, 'commitments'); } catch { /* logged */ }
     },
   );
 });
@@ -187,7 +267,7 @@ function loadPreset(name) {
     document.getElementById('f_stop').value = '189';
     document.getElementById('f_target').value = '210';
     document.getElementById('f_shares').value = '';
-    document.getElementById('f_thesis').value = 'Breakout above 50-day resistance on volume; stop below 189 pivot.';
+    document.getElementById('f_thesis').value = 'Breakout above 50-day resistance on volume; invalidated below 189 pivot.';
     setChip('limit_collar_or_settled_cash', true);
     setChip('uncollared_illiquid_market_order', false);
     setChip('margin_pdt_breach_under_25k', false);
@@ -259,6 +339,9 @@ function collectPlanPayload() {
     factors[c.dataset.key] = c.classList.contains('on');
   });
   return {
+    mode: activeMode,
+    live_armed: liveArmed,
+    broker_venue: document.getElementById('f_venue').value,
     symbol: document.getElementById('f_symbol').value.trim().toUpperCase(),
     strategy: document.getElementById('f_strategy').value,
     option_type: document.getElementById('f_opt_type').value,
@@ -278,6 +361,8 @@ function collectPlanPayload() {
     ask: document.getElementById('f_ask').value,
     thesis: document.getElementById('f_thesis').value,
     factors,
+    commitments: getEffectiveCommitments(),
+    daily_realized_r: getTodayRealizedR(),
   };
 }
 
@@ -295,7 +380,8 @@ async function evaluateGate() {
 }
 
 function renderVerdict(plan, v) {
-  document.getElementById('verdictProofHash').textContent = `proof:${v.proofHash}`;
+  const env = v.proofEnvelope || {};
+  document.getElementById('verdictProofHash').textContent = `env:${env.envelopeHash || v.proofHash} · ${v.mode}`;
   const m = v.computedMetrics || {};
   const metricPairs = [
     ['Planned Risk', m.planned_risk_dollars != null ? `$${m.planned_risk_dollars}` : '—'],
@@ -306,62 +392,75 @@ function renderVerdict(plan, v) {
     ['Max Profit', m.max_profit_dollars != null ? (typeof m.max_profit_dollars === 'number' ? `$${m.max_profit_dollars}` : m.max_profit_dollars) : '—'],
   ];
 
+  const cContras = v.commitmentContradictions || [];
+  const contraHtml = cContras.length
+    ? `<div class="callout bad"><b>Lorenzen Commitment Contradictions (${cContras.length}):</b><ul style="margin:5px 0 0 18px;padding:0;">${cContras.map((c) => `<li><b>${c.title}:</b> ${c.reason}</li>`).join('')}</ul></div>`
+    : '';
+
   let actionHtml = '';
-  if (v.gateStatus === 'ALIGNED') {
+  if (v.kleeneStatus === 'INSUFFICIENT_FACTS') {
+    actionHtml = `
+      <div class="callout bad" style="margin-top:10px;">
+        <b>Kleene K3 Pre-Wire Block:</b> OrderProofEnvelope cannot be emitted with missing/invalid inputs (${v.missingFields.join(', ')}). Complete required risk fields before logging.
+      </div>`;
+  } else if (v.gateStatus === 'ALIGNED') {
     actionHtml = `
       <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;">
-        <button class="btn good" id="btnLogAligned">Log ALIGNED Paper Trade</button>
+        <button class="btn good" id="btnLogAligned">Log ALIGNED ${v.mode} Trade (${v.brokerVenue})</button>
       </div>`;
   } else {
     actionHtml = `
       <div class="callout bad" style="margin-top:10px;">
-        <b>Gate ${v.gateStatus}:</b> ${v.missingFields.length ? `Missing/Invalid: ${v.missingFields.join(', ')} ` : ''}
-        ${v.activeDefeaters.length ? `Active Defeaters: ${v.activeDefeaters.join(', ')}` : ''}
+        <b>Gate ${v.gateStatus}:</b> ${v.activeDefeaters.length ? `Active Defeaters: ${v.activeDefeaters.join(', ')}` : 'Commitment contradiction detected.'}
       </div>
       <label class="field" style="margin-top:8px;">Explicit Override Reason (required to compare Aligned vs. Overridden ROI)
-        <input id="overrideReasonInput" maxlength="500" placeholder="e.g. Deliberately testing override hypothesis on paper..." />
+        <input id="overrideReasonInput" maxlength="500" placeholder="e.g. Deliberately testing override hypothesis..." />
       </label>
       <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">
-        <button class="btn danger" id="btnLogOverride">Override Gate &amp; Log Paper Trade</button>
+        <button class="btn danger" id="btnLogOverride">Override Gate &amp; Log ${v.mode} Trade</button>
       </div>`;
   }
 
   document.getElementById('verdictContainer').innerHTML = `
     <div class="verdict-banner ${v.gateStatus}">
       <div>
-        <div class="verdict-title">${v.gateStatus}</div>
-        <div class="muted">Kleene K3: <b>${v.kleeneStatus}</b> · ${plan.symbol} (${plan.strategy.replaceAll('_', ' ')})</div>
+        <div class="verdict-title">${v.gateStatus} <span class="badge ${v.mode === 'LIVE' ? 'BLOCKED' : 'ALIGNED'}" style="vertical-align:middle;">${v.mode}</span></div>
+        <div class="muted">Kleene K3: <b>${v.kleeneStatus}</b> · ${plan.symbol} (${plan.strategy.replaceAll('_', ' ')}) · Venue: <span class="mono">${v.brokerVenue}</span></div>
       </div>
       <span class="badge ${v.gateStatus}">${v.kleeneStatus}</span>
     </div>
     <div class="metrics-grid">
       ${metricPairs.map(([k, val]) => `<div class="metric-box"><div class="k">${k}</div><div class="v">${val}</div></div>`).join('')}
     </div>
+    <div class="callout" style="border-left-color:var(--accent);">
+      <b>Sealed OrderProofEnvelope:</b> <span class="mono">${env.clientOrderId}</span><br/>
+      <b>Popperian Falsification:</b> ${env.falsificationPredicate}
+    </div>
+    ${contraHtml}
     <div class="callout"><b>Steel-Man Counter-Thesis:</b> ${v.steelmanCounter}</div>
     <div class="callout warn"><b>Toulmin Warrant:</b> ${v.toulminWarrant}<br/><b>Rebuttal:</b> ${v.toulminRebuttal}</div>
     ${actionHtml}
   `;
 
   const btnAligned = document.getElementById('btnLogAligned');
-  if (btnAligned) btnAligned.addEventListener('click', () => logPaperTrade(false));
+  if (btnAligned) btnAligned.addEventListener('click', () => logTrade(false));
   const btnOverride = document.getElementById('btnLogOverride');
-  if (btnOverride) btnOverride.addEventListener('click', () => logPaperTrade(true));
+  if (btnOverride) btnOverride.addEventListener('click', () => logTrade(true));
 }
 
-async function logPaperTrade(overridden) {
+async function logTrade(overridden) {
   if (!lastPlan || !lastVerdict) { toast('Run the Pre-Trade Gate first.'); return; }
+  if (lastVerdict.kleeneStatus !== 'VERIFIED') { toast('Kleene K3 blocks incomplete plans.'); return; }
   const reasonEl = document.getElementById('overrideReasonInput');
   const overrideReason = reasonEl ? reasonEl.value.trim().slice(0, 500) : '';
-  if (overridden && !overrideReason) {
-    toast('Enter an explicit override reason before logging an overridden trade.');
-    return;
-  }
+  if (overridden && !overrideReason) { toast('Enter an explicit override reason.'); return; }
 
   const user = await ensureSignedIn();
   if (!user) return;
 
   const p = lastPlan;
   const v = lastVerdict;
+  const env = v.proofEnvelope || {};
   const m = v.computedMetrics || {};
   const isCredit = ['vertical_credit_spread', 'covered_call', 'iron_condor'].includes(p.strategy);
   const qty = p.assetType === 'equity'
@@ -373,9 +472,14 @@ async function logPaperTrade(overridden) {
   const effectiveGate = overridden ? 'OVERRIDDEN' : v.gateStatus;
   const tradeId = `trd_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
 
+  const mergedMistakeTags = effectiveGate === 'OVERRIDDEN'
+    ? [...new Set([...(v.activeDefeaters || []), ...(v.commitmentContradictions || []).map((c) => c.commitmentKey)])].slice(0, 12)
+    : [];
+
   const planDoc = {
     ownerId: user.uid,
     planId: p.planId,
+    mode: v.mode,
     symbol: p.symbol,
     strategy: p.strategy,
     assetType: p.assetType,
@@ -384,6 +488,9 @@ async function logPaperTrade(overridden) {
     gateStatus: v.gateStatus,
     kleeneStatus: v.kleeneStatus,
     proofHash: v.proofHash,
+    clientOrderId: env.clientOrderId || `neev_${p.planId}`,
+    envelopeHash: env.envelopeHash || v.proofHash,
+    falsificationPredicate: String(env.falsificationPredicate || '').slice(0, 500),
     thesis: String(p.thesis || '').slice(0, 1000),
     createdAt: p.createdAt || new Date().toISOString(),
   };
@@ -392,6 +499,10 @@ async function logPaperTrade(overridden) {
     ownerId: user.uid,
     tradeId,
     planId: p.planId,
+    mode: v.mode,
+    brokerVenue: v.brokerVenue || 'paper_ledger',
+    clientOrderId: env.clientOrderId || '',
+    envelopeHash: env.envelopeHash || '',
     symbol: p.symbol,
     occSymbol: v.occSymbol || '',
     assetType: p.assetType,
@@ -409,7 +520,7 @@ async function logPaperTrade(overridden) {
     realizedPnl: null,
     rMultiple: null,
     processQuadrant: '',
-    mistakeTags: effectiveGate === 'OVERRIDDEN' ? v.activeDefeaters.slice(0, 12) : [],
+    mistakeTags: mergedMistakeTags,
     openedAt: new Date().toISOString(),
     closedAt: null,
   };
@@ -417,7 +528,7 @@ async function logPaperTrade(overridden) {
   try {
     await setDoc(doc(db, 'tradePlans', p.planId), planDoc);
     await setDoc(doc(db, 'paperTrades', tradeId), tradeDoc);
-    toast(`Logged ${effectiveGate} paper trade on ${p.symbol}.`);
+    toast(`Logged ${effectiveGate} ${v.mode} trade on ${p.symbol} (${v.brokerVenue}).`);
   } catch (err) {
     try { handleFirestoreError(err, OperationType.CREATE, `paperTrades/${tradeId}`); } catch { toast('Failed to save trade.'); }
   }
@@ -429,7 +540,7 @@ async function importCsv({ sampleName = '', csvText = '' }) {
   const r = await fetch('/api/parse/csv', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sampleName, csvText }),
+    body: JSON.stringify({ sampleName, csvText, mode: activeMode }),
   });
   const data = await r.json();
   if (data.error) { toast(data.error); return; }
@@ -438,9 +549,13 @@ async function importCsv({ sampleName = '', csvText = '' }) {
     const clean = {
       ownerId: user.uid,
       tradeId: t.tradeId,
-      planId: t.planId || '',
+      planId: '',
+      mode: t.mode || activeMode,
+      brokerVenue: t.brokerVenue || 'generic',
+      clientOrderId: '',
+      envelopeHash: '',
       symbol: t.symbol,
-      occSymbol: t.occSymbol || '',
+      occSymbol: (t.occSymbol || '').slice(0, 32),
       assetType: t.assetType,
       strategy: t.strategy,
       side: t.side,
@@ -466,7 +581,7 @@ async function importCsv({ sampleName = '', csvText = '' }) {
       try { handleFirestoreError(err, OperationType.CREATE, `paperTrades/${clean.tradeId}`); } catch { toast('Error saving imported trade.'); return; }
     }
   }
-  toast(`Imported ${trades.length} trade(s) from ${data.broker} CSV.`);
+  toast(`Imported ${trades.length} ${activeMode} trade(s) from ${data.broker} CSV.`);
 }
 
 async function closeTrade(tradeId) {
@@ -474,7 +589,7 @@ async function closeTrade(tradeId) {
   if (!user) return;
   const trade = cachedTrades.find((t) => t.tradeId === tradeId);
   if (!trade) return;
-  const raw = window.prompt(`Enter paper exit price for ${trade.symbol} (Entry was $${trade.entryPrice}):`, String(trade.entryPrice));
+  const raw = window.prompt(`Enter exit price for ${trade.symbol} (${trade.mode || 'PAPER'}, Entry was $${trade.entryPrice}):`, String(trade.entryPrice));
   if (raw === null || raw.trim() === '') return;
   const exitPrice = Number(raw);
   if (!Number.isFinite(exitPrice) || exitPrice < 0) { toast('Enter a valid non-negative price.'); return; }
@@ -529,7 +644,7 @@ async function inspectAutopsy(tradeId) {
 function renderAutopsyDetail(trade, a) {
   document.getElementById('autopsyDetailBox').innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-      <b>${trade.symbol} · ${trade.strategy.replaceAll('_', ' ')}</b>
+      <b>${trade.symbol} · ${String(trade.strategy || '').replaceAll('_', ' ')} <span class="badge ${(trade.mode || 'PAPER') === 'LIVE' ? 'BLOCKED' : 'ALIGNED'}">${trade.mode || 'PAPER'}</span></b>
       <span class="badge ${a.processQuadrant}">${a.processQuadrant}</span>
     </div>
     <div class="muted mono" style="margin-bottom:8px;">
@@ -560,9 +675,7 @@ async function launchDebrief(trade) {
   const beats = data.beats || [];
   box.innerHTML = `
     <div class="callout" style="border-left-color:var(--accent);">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
-        <b>${data.title || 'Socratic Debrief'}</b>
-      </div>
+      <div style="margin-bottom:6px;"><b>${data.title || 'Socratic Debrief'}</b></div>
       ${beats.map((b, i) => `
         <div style="margin-top:7px; padding-top:6px; border-top:1px solid rgba(39,53,82,0.5);">
           <span class="mono" style="color:var(--accent); font-size:11px;">[Beat ${i + 1} · ${b.speaker_label}]</span>
@@ -573,21 +686,63 @@ async function launchDebrief(trade) {
   `;
 }
 
+async function toggleCommitment(ruleKey) {
+  const user = await ensureSignedIn();
+  if (!user) return;
+  const eff = getEffectiveCommitments().find((c) => c.key === ruleKey);
+  if (!eff) return;
+  const commitmentId = `${user.uid.slice(0, 16)}_${ruleKey}`;
+  const nextActive = !eff.active;
+  const docPayload = {
+    ownerId: user.uid,
+    commitmentId,
+    key: eff.key,
+    title: eff.title,
+    description: eff.description,
+    active: nextActive,
+    threshold: eff.threshold ?? null,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await setDoc(doc(db, 'commitments', commitmentId), docPayload);
+    toast(`${eff.title}: ${nextActive ? 'ENABLED' : 'PAUSED'}`);
+  } catch (err) {
+    try { handleFirestoreError(err, OperationType.WRITE, `commitments/${commitmentId}`); } catch { toast('Failed to update commitment.'); }
+  }
+}
+
+function renderCommitments() {
+  const box = document.getElementById('commitmentsList');
+  if (!box) return;
+  const list = getEffectiveCommitments();
+  box.innerHTML = list.map((c) => `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--border);">
+      <div>
+        <div><b>${c.title}</b> ${c.threshold != null ? `<span class="mono muted">(${c.threshold})</span>` : ''}</div>
+        <div class="muted">${c.description}</div>
+      </div>
+      <button class="btn sm ${c.active ? 'good' : ''}" data-commit-key="${c.key}">${c.active ? 'ACTIVE' : 'PAUSED'}</button>
+    </div>
+  `).join('');
+  box.querySelectorAll('[data-commit-key]').forEach((b) => b.addEventListener('click', () => toggleCommitment(b.dataset.commitKey)));
+}
+
 function renderBlotter() {
   const tbody = document.getElementById('blotterBody');
   if (!currentUser) {
-    tbody.innerHTML = '<tr><td colspan="11" class="muted">Sign in with Google to view and save your personal paper trade blotter.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12" class="muted">Sign in with Google to view and save your personal PAPER &amp; LIVE blotter.</td></tr>';
     return;
   }
   if (!cachedTrades.length) {
-    tbody.innerHTML = '<tr><td colspan="11" class="muted">No paper trades logged yet. Evaluate a trade in Tab 1 or import a sample broker CSV above.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12" class="muted">No trades logged yet. Evaluate a trade in Tab 1 or import a sample broker CSV above.</td></tr>';
     return;
   }
   tbody.innerHTML = cachedTrades.map((t) => `
     <tr>
+      <td><span class="badge ${(t.mode || 'PAPER') === 'LIVE' ? 'BLOCKED' : 'ALIGNED'}">${t.mode || 'PAPER'}</span></td>
       <td class="mono"><b>${t.symbol}</b>${t.occSymbol ? `<div class="muted" style="font-size:10px;">${t.occSymbol}</div>` : ''}</td>
       <td>${String(t.strategy || '').replaceAll('_', ' ')}</td>
-      <td class="mono">${t.fillSource}</td>
+      <td class="mono">${t.brokerVenue || t.fillSource}</td>
       <td><span class="badge ${t.gateStatus}">${t.gateStatus}</span></td>
       <td class="mono">${t.quantity}</td>
       <td class="mono">$${t.entryPrice}</td>
@@ -611,7 +766,7 @@ async function refreshScoreboard() {
   const r = await fetch('/api/scoreboard/compute', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ trades: cachedTrades }),
+    body: JSON.stringify({ trades: cachedTrades, modeFilter: scoreboardModeFilter }),
   });
   const sb = await r.json();
   const al = sb.alignedBucket || {};
@@ -619,7 +774,7 @@ async function refreshScoreboard() {
   document.getElementById('roiScoreboardGrid').innerHTML = `
     <div class="metric-box"><div class="k">ALIGNED Net P&amp;L (${al.count || 0})</div><div class="v" style="color:#86efac;">$${al.netPnl || 0}</div><div class="muted">Win ${al.winRate || 0}% · E[R]=${al.expectancyR || 0}</div></div>
     <div class="metric-box"><div class="k">OVERRIDDEN Net P&amp;L (${ov.count || 0})</div><div class="v" style="color:#fca5a5;">$${ov.netPnl || 0}</div><div class="muted">Win ${ov.winRate || 0}% · E[R]=${ov.expectancyR || 0}</div></div>
-    <div class="metric-box"><div class="k">Preventable Loss $</div><div class="v" style="color:#fcd34d;">$${sb.preventableLossDollars || 0}</div><div class="muted">Closed: ${sb.closedCount || 0} · Open: ${sb.openCount || 0}</div></div>
+    <div class="metric-box"><div class="k">Preventable Loss $</div><div class="v" style="color:#fcd34d;">$${sb.preventableLossDollars || 0}</div><div class="muted">PAPER: ${sb.paperCount || 0} · LIVE: ${sb.liveCount || 0}</div></div>
   `;
   const pm = sb.processMatrix || {};
   document.getElementById('matrix2x2').innerHTML = `
@@ -632,6 +787,23 @@ async function refreshScoreboard() {
   document.getElementById('repeatRadarBox').innerHTML = radar.length
     ? radar.map((x) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);"><span class="mono">${x.tag}</span><span class="mono">${x.count}× · $${x.netPnl}</span></div>`).join('')
     : '<span class="muted">No recurring mistake patterns logged yet.</span>';
+
+  const gg = sb.graduationGate || {};
+  const ggBox = document.getElementById('graduationGateBox');
+  if (ggBox) {
+    const rec = gg.recommendation || 'STAY_IN_PAPER';
+    const cls = rec === 'READY_FOR_LIVE' ? 'ALIGNED' : (rec === 'DEMOTE_TO_PAPER' ? 'BLOCKED' : 'CAUTION');
+    ggBox.innerHTML = `
+      <div class="verdict-banner ${cls}" style="margin-bottom:10px;">
+        <div>
+          <div class="verdict-title">${rec.replaceAll('_', ' ')}</div>
+          <div class="muted">${gg.reason || ''}</div>
+        </div>
+        <span class="badge ${cls}">${rec}</span>
+      </div>
+      ${(gg.blockers && gg.blockers.length) ? `<ul class="muted" style="margin:0 0 0 18px;padding:0;">${gg.blockers.map((b) => `<li>${b}</li>`).join('')}</ul>` : ''}
+    `;
+  }
 }
 
 // Wire DOM events
@@ -641,7 +813,7 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
     document.querySelectorAll('.tab-pane').forEach((p) => p.classList.remove('active'));
     btn.classList.add('active');
     document.getElementById(btn.dataset.tab).classList.add('active');
-    if (btn.dataset.tab === 'autopsyTab') refreshScoreboard();
+    if (btn.dataset.tab === 'autopsyTab' || btn.dataset.tab === 'commitmentsTab') refreshScoreboard();
   });
 });
 
@@ -649,19 +821,28 @@ document.querySelectorAll('#factorChips .chip').forEach((chip) => {
   chip.addEventListener('click', () => chip.classList.toggle('on'));
 });
 document.getElementById('f_strategy').addEventListener('change', updateStrategyVisibility);
+document.getElementById('f_venue').addEventListener('change', evaluateGate);
 document.getElementById('btnEvaluateGate').addEventListener('click', evaluateGate);
 document.getElementById('btnSignIn').addEventListener('click', () => ensureSignedIn());
 document.getElementById('btnSignOut').addEventListener('click', () => signOut(auth));
+document.getElementById('btnToggleMode').addEventListener('click', () => setMode(activeMode === 'PAPER' ? 'LIVE' : 'PAPER'));
 
-document.querySelectorAll('[data-preset]').forEach((btn) => {
-  btn.addEventListener('click', () => loadPreset(btn.dataset.preset));
+document.querySelectorAll('[data-preset]').forEach((btn) => btn.addEventListener('click', () => loadPreset(btn.dataset.preset)));
+document.querySelectorAll('[data-sample-csv]').forEach((btn) => btn.addEventListener('click', () => importCsv({ sampleName: btn.dataset.sampleCsv })));
+document.getElementById('btnImportCsv').addEventListener('click', () => importCsv({ csvText: document.getElementById('csvPasteArea').value }));
+document.querySelectorAll('[data-sb-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    scoreboardModeFilter = btn.dataset.sbMode;
+    document.querySelectorAll('[data-sb-mode]').forEach((b) => b.classList.toggle('primary', b === btn));
+    refreshScoreboard();
+  });
 });
-document.querySelectorAll('[data-sample-csv]').forEach((btn) => {
-  btn.addEventListener('click', () => importCsv({ sampleName: btn.dataset.sampleCsv }));
-});
-document.getElementById('btnImportCsv').addEventListener('click', () => {
-  importCsv({ csvText: document.getElementById('csvPasteArea').value });
-});
+
+fetch('/api/commitments/defaults').then((r) => r.json()).then((d) => {
+  defaultCommitments = d.commitments || [];
+  renderCommitments();
+  evaluateGate();
+}).catch(() => {});
 
 fetch('/api/alpaca/status').then((r) => r.json()).then((ap) => {
   const box = document.getElementById('alpacaInfoBox');
@@ -669,5 +850,5 @@ fetch('/api/alpaca/status').then((r) => r.json()).then((ap) => {
 }).catch(() => {});
 
 updateStrategyVisibility();
-evaluateGate();
+updateModeUI();
 refreshScoreboard();

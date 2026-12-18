@@ -1,45 +1,43 @@
-# Neev Trade Lab (`OPTIONS-REPOSITORY`)
+# Neev Trade Lab v0.2 (`OPTIONS-REPOSITORY`)
 
-**Paper-Trading Application ("For Trading")** built strictly above the domain-agnostic [neev-director](../neev-director) Understanding Kernel (`100% ZERO_LEAKAGE_OK`).
+**Proof-Carrying Trading Application (`PAPER ⇄ LIVE` Dual-Mode)** built strictly above the domain-agnostic [neev-director](../neev-director) Understanding Kernel (`100% ZERO_LEAKAGE_OK`).
 
-Tests the core hypothesis empirically on paper before risking real capital: **do trades aligned with Neev's Kleene $K_3$, AST math, and Prakken/Sartor defeasible factor gates outperform overridden/unplanned trades?**
+Architecture specification: [docs/V02_PROOF_CARRYING_BROKER_ADAPTER_SPEC.md](docs/V02_PROOF_CARRYING_BROKER_ADAPTER_SPEC.md)
 
-## Capabilities
+## v0.2 Capabilities
+- **Proof-Carrying `BrokerAdapter` Gateway (`neev_trade_lab/broker_adapter.py` + `server.js`):**
+  - Every order compiles a tamper-evident **`OrderProofEnvelope`** carrying `client_order_id` idempotency, Kleene $K_3$ completeness verification, Popperian falsification predicate, Lorenzen Commitment Store check, and Toulmin Warrant/Rebuttal.
+  - Pluggable venues: `PaperLedgerBrokerAdapter`, `ThinkOrSwimBrokerAdapter` (with **Multi-Leg Vertical Spread & 4-Leg Iron Condor CSV grouping**), and `AlpacaPaperBrokerAdapter` (hard-locked to `paper-api.alpaca.markets`).
+- **`PAPER ⇄ LIVE` Dual-Mode + Paper-to-Live Graduation Gate:**
+  - 2-step arming confirmation (type `LIVE`) with high-contrast mode isolation (`PAPER` sandbox vs. `LIVE` pre-trade gate + read-only fill sync).
+  - Separate `PAPER` vs. `LIVE` ROI Scoreboards + automated **Paper-to-Live Graduation Gate** (`STAY_IN_PAPER`, `READY_FOR_LIVE`, or `DEMOTE_TO_PAPER` on live tilt streaks).
+- **Lorenzen Personal Commitment Store (`neev_trade_lab/commitment_store.py` + Firestore `commitments`):**
+  - Toggleable per-trader commitments (`max_risk_per_trade_2pct`, `no_pre_event_iv_crush`, `no_short_dte_pin_risk`, `daily_max_loss_2r_killswitch`, `limit_orders_only_options`, `written_falsification_required`) checked before every trade.
 - **Both Equities & Options:** Long/Short Stock + Long Call, Long Put, Vertical Debit Spread, Vertical Credit Spread, Covered Call, and Iron Condor.
-- **Pre-Trade Logic Gate (`< 15 sec`):**
-  - **Kleene $K_3$ Completeness Guard:** Blocks vague plans (missing stop/invalidation or inverted risk geometry).
-  - **Exact Neev AST Math (`/api/formula/evaluate`):** Zero-hallucination position sizing, breakevens, max risk/reward, and static yield with cryptographic `proof_hash`.
-  - **Prakken/Sartor Factor Gate (`/api/factors/evaluate`):** Qualitative execution, PDT, liquidity, pre-event IV crush, and short-DTE pin-risk defeaters.
-  - **Anti-Sycophantic Steel-Man Counter-Thesis:** Surfaces the sharpest case against the trade before entry.
-- **All 3 Paper Fill Engines:**
-  1. **Built-in SQLite Paper Ledger** (`data/paper_ledger.db`)
-  2. **Multi-Broker Paper CSV Importer** (ThinkOrSwim/Schwab, IBKR, Tastytrade, Robinhood, Generic — bundled fixtures in `sample_data/`)
-  3. **Alpaca Paper Trading API Connector** (hard-locked to `https://paper-api.alpaca.markets`, explicitly blocking live brokerage URLs)
-- **Post-Trade Socratic Autopsy & ROI Scoreboard:**
-  - **2×2 Process vs. Outcome Matrix** (`DISCIPLINED_WIN`, `GOOD_PROCESS_LOSS`, `LUCKY_BAD_HABIT`, `PREVENTABLE_LOSS`)
-  - **Aligned vs. Overridden ROI Scoreboard** + **Repeat Mistake Radar**
-  - **1-Click Neev Socratic Debrief** (`/api/ask`)
+- **Post-Trade Socratic Autopsy & Cross-Mode Trade Memory:**
+  - **2×2 Process vs. Outcome Matrix** (`DISCIPLINED_WIN`, `GOOD_PROCESS_LOSS`, `LUCKY_BAD_HABIT`, `PREVENTABLE_LOSS`), **Aligned vs. Overridden Expectancy `E[R]`**, **Repeat Mistake Radar**, and **Socratic Debrief**.
 
 ## Quick Start
 
+### Option A — Cloud Run / Node.js Web App (with Google Sign-In & Firestore)
 ```bash
-# 1. Start Neev-Director Understanding Kernel (terminal 1)
+bun install
+bun run build
+npm start
+```
+
+### Option B — Python Cockpit Connected to Local `neev-director`
+```bash
+# Terminal 1 (neev-director)
 cd ../neev-director
 .venv/bin/python scripts/serve_testbed.py --port 8787
 
-# 2. Start Neev Trade Lab Cockpit (terminal 2)
+# Terminal 2 (Neev Trade Lab Python server)
 cd ../OPTIONS-REPOSITORY
 python3 -m neev_trade_lab.server --port 8890 --neev-url http://127.0.0.1:8787
-
-# Optional: enable Alpaca Paper API submission & fill sync
-export APCA_API_KEY_ID="your-paper-key-id"
-export APCA_API_SECRET_KEY="your-paper-secret-key"
-export APCA_API_BASE_URL="https://paper-api.alpaca.markets"
 ```
 
-## Run Tests (Unit + Live HTTP-to-HTTP Integration)
-
+## Run Full Test Suite (v0.1 + v0.2 + Live `neev-director` Integration)
 ```bash
-# Run with neev-director's .venv to exercise live HTTP integration against Neev-Director too
 ../neev-director/.venv/bin/python -m unittest discover -s tests -v
 ```

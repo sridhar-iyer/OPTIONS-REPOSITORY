@@ -1,224 +1,101 @@
 {
   "entities": {
     "TradePlan": {
-      "title": "Pre-Trade Plan & Gate Verdict",
-      "description": "A user-owned pre-trade equity or options plan paired with its Kleene K3, AST math, Prakken/Sartor factor gate, and Steel-Man counter-thesis.",
+      "title": "Pre-Trade Plan & Proof-Carrying Envelope",
+      "description": "User-owned pre-trade equity or options plan with Kleene K3, AST math, Prakken/Sartor gate, Popperian falsification, and sealed OrderProofEnvelope.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the trader who owns this plan",
-          "maxLength": 128
-        },
-        "planId": {
-          "type": "string",
-          "description": "Unique identifier for the trade plan",
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_-]+$"
-        },
-        "symbol": {
-          "type": "string",
-          "description": "Underlying ticker symbol",
-          "maxLength": 16,
-          "pattern": "^[A-Z0-9.-]+$"
-        },
-        "strategy": {
-          "type": "string",
-          "description": "Equity or options strategy identifier",
-          "maxLength": 40
-        },
-        "assetType": {
-          "type": "string",
-          "description": "Asset class: equity or option",
-          "maxLength": 16
-        },
-        "accountEquity": {
-          "type": "number",
-          "description": "Account equity in dollars"
-        },
-        "maxRiskPct": {
-          "type": "number",
-          "description": "Maximum allowed risk fraction per trade"
-        },
-        "gateStatus": {
-          "type": "string",
-          "description": "Gate verdict: ALIGNED, CAUTION, or BLOCKED",
-          "maxLength": 24
-        },
-        "kleeneStatus": {
-          "type": "string",
-          "description": "Kleene K3 status: VERIFIED or INSUFFICIENT_FACTS",
-          "maxLength": 32
-        },
-        "proofHash": {
-          "type": "string",
-          "description": "SHA-256 verification digest of the evaluated plan",
-          "maxLength": 64
-        },
-        "thesis": {
-          "type": "string",
-          "description": "Written pre-trade thesis and invalidation condition",
-          "maxLength": 1000
-        },
-        "createdAt": {
-          "type": "string",
-          "description": "ISO-8601 UTC timestamp",
-          "maxLength": 40
-        }
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "planId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "mode": { "type": "string", "maxLength": 12 },
+        "symbol": { "type": "string", "maxLength": 16, "pattern": "^[A-Z0-9.-]+$" },
+        "strategy": { "type": "string", "maxLength": 40 },
+        "assetType": { "type": "string", "maxLength": 16 },
+        "accountEquity": { "type": "number" },
+        "maxRiskPct": { "type": "number" },
+        "gateStatus": { "type": "string", "maxLength": 24 },
+        "kleeneStatus": { "type": "string", "maxLength": 32 },
+        "proofHash": { "type": "string", "maxLength": 64 },
+        "clientOrderId": { "type": "string", "maxLength": 64 },
+        "envelopeHash": { "type": "string", "maxLength": 64 },
+        "falsificationPredicate": { "type": "string", "maxLength": 500 },
+        "thesis": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 40 }
       },
       "required": [
-        "ownerId",
-        "planId",
-        "symbol",
-        "strategy",
-        "assetType",
-        "gateStatus",
-        "kleeneStatus",
-        "proofHash",
-        "createdAt"
+        "ownerId", "planId", "mode", "symbol", "strategy", "assetType",
+        "gateStatus", "kleeneStatus", "proofHash", "clientOrderId",
+        "envelopeHash", "falsificationPredicate", "createdAt"
       ]
     },
     "PaperTrade": {
-      "title": "Paper Trade & Post-Trade Autopsy Record",
-      "description": "A user-owned paper trade from the built-in ledger, broker CSV import, or Alpaca Paper connector, including 2x2 process audit and mistake memory.",
+      "title": "Dual-Mode Trade & Post-Trade Autopsy Record",
+      "description": "User-owned PAPER or LIVE trade record across ledger, broker CSV multi-leg imports, and paper connectors with 2x2 process audit.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the trader who owns this trade",
-          "maxLength": 128
-        },
-        "tradeId": {
-          "type": "string",
-          "description": "Unique trade identifier",
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_-]+$"
-        },
-        "planId": {
-          "type": "string",
-          "description": "Linked TradePlan ID (empty if unplanned impulse import)",
-          "maxLength": 64
-        },
-        "symbol": {
-          "type": "string",
-          "description": "Underlying ticker symbol",
-          "maxLength": 16,
-          "pattern": "^[A-Z0-9.-]+$"
-        },
-        "occSymbol": {
-          "type": "string",
-          "description": "Standard OCC option symbol if applicable",
-          "maxLength": 32
-        },
-        "assetType": {
-          "type": "string",
-          "description": "equity or option",
-          "maxLength": 16
-        },
-        "strategy": {
-          "type": "string",
-          "description": "Equity or options strategy identifier",
-          "maxLength": 40
-        },
-        "side": {
-          "type": "string",
-          "description": "buy or sell",
-          "maxLength": 12
-        },
-        "quantity": {
-          "type": "number",
-          "description": "Share count or contract count"
-        },
-        "entryPrice": {
-          "type": "number",
-          "description": "Entry execution price per share or contract"
-        },
-        "exitPrice": {
-          "type": "number",
-          "description": "Exit execution price when closed"
-        },
-        "plannedRiskDollars": {
-          "type": "number",
-          "description": "Initial planned dollar risk (1R)"
-        },
-        "fillSource": {
-          "type": "string",
-          "description": "ledger, csv, or alpaca_paper",
-          "maxLength": 24
-        },
-        "gateStatus": {
-          "type": "string",
-          "description": "ALIGNED, CAUTION, BLOCKED, or OVERRIDDEN",
-          "maxLength": 24
-        },
-        "overridden": {
-          "type": "boolean",
-          "description": "True if trader overrode a gate warning or traded without a plan"
-        },
-        "overrideReason": {
-          "type": "string",
-          "description": "Explicit rationale when overriding a gate warning",
-          "maxLength": 500
-        },
-        "status": {
-          "type": "string",
-          "description": "OPEN or CLOSED",
-          "maxLength": 16
-        },
-        "realizedPnl": {
-          "type": "number",
-          "description": "Realized dollar P&L on close"
-        },
-        "rMultiple": {
-          "type": "number",
-          "description": "Realized P&L divided by plannedRiskDollars"
-        },
-        "processQuadrant": {
-          "type": "string",
-          "description": "DISCIPLINED_WIN, GOOD_PROCESS_LOSS, LUCKY_BAD_HABIT, PREVENTABLE_LOSS, or empty while OPEN",
-          "maxLength": 32
-        },
-        "mistakeTags": {
-          "type": "array",
-          "description": "Active defeater or post-trade discipline breach tags"
-        },
-        "openedAt": {
-          "type": "string",
-          "description": "ISO-8601 UTC open timestamp",
-          "maxLength": 40
-        },
-        "closedAt": {
-          "type": "string",
-          "description": "ISO-8601 UTC close timestamp",
-          "maxLength": 40
-        }
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "tradeId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "planId": { "type": "string", "maxLength": 64 },
+        "mode": { "type": "string", "maxLength": 12 },
+        "brokerVenue": { "type": "string", "maxLength": 32 },
+        "clientOrderId": { "type": "string", "maxLength": 64 },
+        "envelopeHash": { "type": "string", "maxLength": 64 },
+        "symbol": { "type": "string", "maxLength": 16, "pattern": "^[A-Z0-9.-]+$" },
+        "occSymbol": { "type": "string", "maxLength": 32 },
+        "assetType": { "type": "string", "maxLength": 16 },
+        "strategy": { "type": "string", "maxLength": 40 },
+        "side": { "type": "string", "maxLength": 12 },
+        "quantity": { "type": "number" },
+        "entryPrice": { "type": "number" },
+        "exitPrice": { "type": "number" },
+        "plannedRiskDollars": { "type": "number" },
+        "fillSource": { "type": "string", "maxLength": 24 },
+        "gateStatus": { "type": "string", "maxLength": 24 },
+        "overridden": { "type": "boolean" },
+        "overrideReason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "maxLength": 16 },
+        "realizedPnl": { "type": "number" },
+        "rMultiple": { "type": "number" },
+        "processQuadrant": { "type": "string", "maxLength": 32 },
+        "mistakeTags": { "type": "array" },
+        "openedAt": { "type": "string", "maxLength": 40 },
+        "closedAt": { "type": "string", "maxLength": 40 }
       },
       "required": [
-        "ownerId",
-        "tradeId",
-        "symbol",
-        "assetType",
-        "strategy",
-        "side",
-        "quantity",
-        "entryPrice",
-        "plannedRiskDollars",
-        "fillSource",
-        "gateStatus",
-        "overridden",
-        "status",
-        "openedAt"
+        "ownerId", "tradeId", "mode", "brokerVenue", "symbol", "assetType",
+        "strategy", "side", "quantity", "entryPrice", "plannedRiskDollars",
+        "fillSource", "gateStatus", "overridden", "status", "openedAt"
       ]
+    },
+    "Commitment": {
+      "title": "Lorenzen Personal Trading Commitment",
+      "description": "User-owned declarative trading commitment checked against every outgoing OrderProofEnvelope.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "commitmentId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "key": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9_]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "active": { "type": "boolean" },
+        "threshold": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "commitmentId", "key", "title", "description", "active", "updatedAt"]
     }
   },
   "firestore": {
     "/tradePlans/{planId}": {
       "schema": "TradePlan",
-      "description": "Per-user pre-trade equity and options plans with verified gate verdicts"
+      "description": "Per-user pre-trade plans and sealed proof envelopes (PAPER or LIVE)"
     },
     "/paperTrades/{tradeId}": {
       "schema": "PaperTrade",
-      "description": "Per-user paper trades across ledger, broker CSV imports, and Alpaca Paper with post-trade autopsies"
+      "description": "Per-user PAPER and LIVE trades with 2x2 post-trade autopsies"
+    },
+    "/commitments/{commitmentId}": {
+      "schema": "Commitment",
+      "description": "Per-user Lorenzen Personal Commitment Store rules"
     }
   }
 }

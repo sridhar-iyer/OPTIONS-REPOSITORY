@@ -12,10 +12,20 @@ const SAMPLE_DIR = path.join(__dirname, 'sample_data');
 const EQUITY_STRATEGIES = new Set(['long_stock', 'short_stock']);
 const CREDIT_OPTION_STRATEGIES = new Set(['vertical_credit_spread', 'covered_call', 'iron_condor']);
 const ALLOWED_ALPACA_PAPER_HOSTS = new Set(['paper-api.alpaca.markets', '127.0.0.1', 'localhost']);
+const ALLOWED_VENUES = new Set(['paper_ledger', 'thinkorswim', 'ibkr', 'tastytrade', 'robinhood', 'alpaca_paper', 'generic']);
 
-function sha256Short(obj) {
+const DEFAULT_COMMITMENTS = [
+  { key: 'max_risk_per_trade_2pct', title: 'Max 2% Risk Per Trade', description: 'Never risk more than 2.0% of account equity on any single equity or options trade.', active: true, threshold: 0.02 },
+  { key: 'no_pre_event_iv_crush', title: 'No Pre-Event IV Crush Exposure', description: 'Never buy naked short-dated options into earnings or FOMC implied volatility crush.', active: true, threshold: null },
+  { key: 'no_short_dte_pin_risk', title: 'No Expiration Pin / Assignment Risk', description: 'Never hold short option strikes into expiration afternoon pin risk.', active: true, threshold: null },
+  { key: 'daily_max_loss_2r_killswitch', title: 'Daily -2.0R Drawdown Kill-Switch', description: 'Stand aside and revert to PAPER mode once realized daily loss reaches -2.0R.', active: true, threshold: -2.0 },
+  { key: 'limit_orders_only_options', title: 'Limit Orders Only (No Uncollared Illiquid Market Orders)', description: 'Attach limit collars on all options and thin-book entries to cap execution slippage.', active: true, threshold: null },
+  { key: 'written_falsification_required', title: 'Popperian Falsification Required', description: 'Lock an explicit pre-trade thesis and invalidation condition before submitting any order.', active: true, threshold: null },
+];
+
+function sha256Hex(obj, len = 16) {
   const canonical = JSON.stringify(obj, Object.keys(obj).sort());
-  return crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 16);
+  return crypto.createHash('sha256').update(canonical).digest('hex').slice(0, len);
 }
 
 function roundTo(val, digits = 4) {
@@ -80,7 +90,76 @@ function buildSteelmanCounter(plan, metrics, activeDefeaters) {
   return `Strongest counter-case: define the exact observable price or volatility event that falsifies your thesis on ${sym} before entry.`;
 }
 
+function evaluateCommitments(plan, metrics, activeDefeaters, commitments, dailyRealizedR = 0) {
+  const list = Array.isArray(commitments) && commitments.length ? commitments : DEFAULT_COMMITMENTS;
+  const active = new Map(list.filter((c) => c && c.active !== false).map((c) => [c.key, c]));
+  const defSet = new Set(activeDefeaters || []);
+  const contradictions = [];
+
+  if (active.has('max_risk_per_trade_2pct')) {
+    const rule = active.get('max_risk_per_trade_2pct');
+    const cap = Number(rule.threshold || 0.02);
+    if (metrics.planned_risk_pct != null && Number(metrics.planned_risk_pct) > cap + 1e-6) {
+      contradictions.push({
+        commitmentKey: 'max_risk_per_trade_2pct',
+        title: rule.title,
+        reason: `Planned risk (${(Number(metrics.planned_risk_pct) * 100).toFixed(2)}%) contradicts your <= ${(cap * 100).toFixed(2)}% per-trade commitment.`,
+        severity: 'HARD',
+      });
+    }
+  }
+  if (active.has('no_pre_event_iv_crush') && defSet.has('pre_event_iv_crush_exposure')) {
+    contradictions.push({
+      commitmentKey: 'no_pre_event_iv_crush',
+      title: active.get('no_pre_event_iv_crush').title,
+      reason: 'Active pre_event_iv_crush_exposure contradicts your commitment against pre-event IV crush.',
+      severity: 'HARD',
+    });
+  }
+  if (active.has('no_short_dte_pin_risk') && defSet.has('short_dte_pin_assignment_hazard')) {
+    contradictions.push({
+      commitmentKey: 'no_short_dte_pin_risk',
+      title: active.get('no_short_dte_pin_risk').title,
+      reason: 'Active short_dte_pin_assignment_hazard contradicts your commitment against expiration pin risk.',
+      severity: 'HARD',
+    });
+  }
+  if (active.has('daily_max_loss_2r_killswitch')) {
+    const rule = active.get('daily_max_loss_2r_killswitch');
+    const floorR = Number(rule.threshold ?? -2.0);
+    if (Number(dailyRealizedR) <= floorR + 1e-9) {
+      contradictions.push({
+        commitmentKey: 'daily_max_loss_2r_killswitch',
+        title: rule.title,
+        reason: `Today's realized drawdown (${Number(dailyRealizedR).toFixed(2)}R) breached your ${floorR.toFixed(1)}R daily kill-switch. Stand aside or return to PAPER.`,
+        severity: 'HARD',
+      });
+    }
+  }
+  if (active.has('limit_orders_only_options') && (defSet.has('uncollared_illiquid_market_order') || defSet.has('wide_illiquid_option_spread'))) {
+    contradictions.push({
+      commitmentKey: 'limit_orders_only_options',
+      title: active.get('limit_orders_only_options').title,
+      reason: 'Uncollared market order or wide illiquid spread contradicts your limit-collar execution commitment.',
+      severity: 'HARD',
+    });
+  }
+  if (active.has('written_falsification_required') && !plan.thesis) {
+    contradictions.push({
+      commitmentKey: 'written_falsification_required',
+      title: active.get('written_falsification_required').title,
+      reason: 'Missing written Popperian falsification / invalidation condition contradicts your pre-trade commitment.',
+      severity: 'SOFT',
+    });
+  }
+  return contradictions;
+}
+
 function evaluatePreTradePlan(raw) {
+  const mode = String(raw.mode || 'PAPER').trim().toUpperCase() === 'LIVE' ? 'LIVE' : 'PAPER';
+  const brokerVenueRaw = String(raw.broker_venue || raw.brokerVenue || (mode === 'LIVE' ? 'thinkorswim' : 'paper_ledger')).trim().toLowerCase();
+  const brokerVenue = ALLOWED_VENUES.has(brokerVenueRaw) ? brokerVenueRaw : 'paper_ledger';
+  const liveArmed = Boolean(raw.live_armed ?? raw.liveArmed ?? false);
   const symbol = String(raw.symbol || '').trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '').slice(0, 16);
   const strategy = String(raw.strategy || 'long_stock').trim().toLowerCase();
   const assetType = EQUITY_STRATEGIES.has(strategy) ? 'equity' : 'option';
@@ -103,32 +182,14 @@ function evaluatePreTradePlan(raw) {
   const expiration = String(raw.expiration || '2027-01-15').trim();
   const thesis = String(raw.thesis || '').trim().slice(0, 1000);
   const factors = (raw.factors && typeof raw.factors === 'object') ? raw.factors : {};
+  const commitments = Array.isArray(raw.commitments) ? raw.commitments : DEFAULT_COMMITMENTS;
+  const dailyRealizedR = Number(raw.daily_realized_r ?? raw.dailyRealizedR ?? 0);
   const planId = String(raw.plan_id || raw.planId || `plan_${crypto.randomBytes(6).toString('hex')}`);
 
   const plan = {
-    planId,
-    symbol,
-    strategy,
-    assetType,
-    accountEquity,
-    maxRiskPct,
-    entryPrice,
-    stopPrice,
-    targetPrice,
-    shares,
-    contracts: contractsIn,
-    strike,
-    longStrike,
-    shortStrike,
-    optionType,
-    expiration,
-    dte,
-    premium,
-    width,
-    bid,
-    ask,
-    thesis,
-    factors,
+    planId, mode, brokerVenue, symbol, strategy, assetType, accountEquity, maxRiskPct,
+    entryPrice, stopPrice, targetPrice, shares, contracts: contractsIn, strike, longStrike,
+    shortStrike, optionType, expiration, dte, premium, width, bid, ask, thesis, factors,
     createdAt: new Date().toISOString(),
   };
 
@@ -164,7 +225,6 @@ function evaluatePreTradePlan(raw) {
 
       const stopDist = strategy === 'long_stock' ? (entryPrice - stopPrice) : (stopPrice - entryPrice);
       const rewardDist = strategy === 'long_stock' ? (targetPrice - entryPrice) : (entryPrice - targetPrice);
-
       if (stopDist <= 0) missingFields.push(strategy === 'long_stock' ? 'stop_price_below_entry' : 'stop_price_above_entry');
       if (rewardDist <= 0) missingFields.push(strategy === 'long_stock' ? 'target_price_above_entry' : 'target_price_below_entry');
 
@@ -179,15 +239,12 @@ function evaluatePreTradePlan(raw) {
         metrics.notional_dollars = notional;
         metrics.account_leverage = accountEquity > 0 ? roundTo(notional / accountEquity, 3) : null;
       }
-      if (stopDist > 0 && rewardDist > 0) {
-        metrics.reward_to_risk = roundTo(rewardDist / stopDist, 3);
-      }
+      if (stopDist > 0 && rewardDist > 0) metrics.reward_to_risk = roundTo(rewardDist / stopDist, 3);
     }
   } else {
     let contracts = (contractsIn && contractsIn > 0) ? Math.floor(contractsIn) : null;
-    if (!contracts && strategy !== 'covered_call') {
-      missingFields.push('contracts');
-    } else if (!contracts && strategy === 'covered_call') {
+    if (!contracts && strategy !== 'covered_call') missingFields.push('contracts');
+    else if (!contracts && strategy === 'covered_call') {
       if (shares && shares >= 100) contracts = Math.floor(shares / 100);
       else missingFields.push('contracts_or_100_shares');
     }
@@ -210,11 +267,10 @@ function evaluatePreTradePlan(raw) {
       if (width > 0 && premium !== null && premium >= width) missingFields.push('debit_must_be_less_than_width');
       if (width > 0 && premium > 0 && premium < width && contracts) {
         plannedRiskDollars = roundTo(premium * contracts * 100, 2);
-        const maxProfit = roundTo((width - premium) * contracts * 100, 2);
         metrics.contracts = contracts;
         metrics.width = roundTo(width, 4);
         metrics.max_loss_dollars = plannedRiskDollars;
-        metrics.max_profit_dollars = maxProfit;
+        metrics.max_profit_dollars = roundTo((width - premium) * contracts * 100, 2);
         metrics.reward_to_risk = roundTo((width - premium) / premium, 3);
         if (strike > 0) metrics.breakeven = roundTo(optionType === 'put' ? (strike - premium) : (strike + premium), 4);
       }
@@ -242,9 +298,8 @@ function evaluatePreTradePlan(raw) {
       if (entryPrice > 0 && strike > 0 && premium !== null && contracts) {
         const sh = (shares && shares >= 100) ? Math.floor(shares) : contracts * 100;
         const be = roundTo(entryPrice - premium, 4);
-        if (stopPrice && stopPrice > 0 && stopPrice < be) {
-          plannedRiskDollars = roundTo((be - stopPrice) * sh, 2);
-        } else {
+        if (stopPrice && stopPrice > 0 && stopPrice < be) plannedRiskDollars = roundTo((be - stopPrice) * sh, 2);
+        else {
           plannedRiskDollars = roundTo(Math.max(0, be) * sh, 2);
           if (!stopPrice) missingFields.push('stop_price');
         }
@@ -267,7 +322,6 @@ function evaluatePreTradePlan(raw) {
     }
   }
 
-  // Prakken/Sartor Qualitative Factor Rules (zero magic floats)
   const autoWideSpread = spreadBps !== null && spreadBps > 150;
   const limitCollar = factors.limit_collar_or_settled_cash !== undefined ? Boolean(factors.limit_collar_or_settled_cash) : true;
   const illiquidMkt = factors.uncollared_illiquid_market_order !== undefined ? Boolean(factors.uncollared_illiquid_market_order) : autoWideSpread;
@@ -275,13 +329,8 @@ function evaluatePreTradePlan(raw) {
 
   let execVerdict = 'PERMITTED';
   const activeDefeaters = [];
-  if (pdtBreach && !limitCollar) {
-    execVerdict = 'PROHIBITED';
-    activeDefeaters.push('margin_pdt_breach_under_25k');
-  } else if (illiquidMkt && !limitCollar) {
-    execVerdict = 'VIOLATION_LIKELY';
-    activeDefeaters.push('uncollared_illiquid_market_order');
-  }
+  if (pdtBreach && !limitCollar) { execVerdict = 'PROHIBITED'; activeDefeaters.push('margin_pdt_breach_under_25k'); }
+  else if (illiquidMkt && !limitCollar) { execVerdict = 'VIOLATION_LIKELY'; activeDefeaters.push('uncollared_illiquid_market_order'); }
 
   let warrant = 'Submitting an active trade is disciplined only when position risk stays capped within 2% equity, execution price is protected in thin books, and margin rules are respected.';
   let rebuttal = 'A trade with a good technical setup becomes imprudent if an uncollared market order hits an illiquid book or breaches the $25,000 margin PDT floor, unless a limit collar or settled cash account applies.';
@@ -298,28 +347,23 @@ function evaluatePreTradePlan(raw) {
     const wideOpt = factors.wide_illiquid_option_spread !== undefined ? Boolean(factors.wide_illiquid_option_spread) : autoWideOpt;
     const pinRisk = factors.short_dte_pin_assignment_hazard !== undefined ? Boolean(factors.short_dte_pin_assignment_hazard) : autoPin;
 
-    if (pinRisk && !dteBuffer) {
-      optVerdict = 'PROHIBITED';
-      activeDefeaters.push('short_dte_pin_assignment_hazard');
-    }
-    if (ivCrush && !dteBuffer) {
-      if (optVerdict !== 'PROHIBITED') optVerdict = 'VIOLATION_LIKELY';
-      activeDefeaters.push('pre_event_iv_crush_exposure');
-    }
-    if (wideOpt && !tightChain) {
-      if (optVerdict !== 'PROHIBITED') optVerdict = 'VIOLATION_LIKELY';
-      activeDefeaters.push('wide_illiquid_option_spread');
-    }
+    if (pinRisk && !dteBuffer) { optVerdict = 'PROHIBITED'; activeDefeaters.push('short_dte_pin_assignment_hazard'); }
+    if (ivCrush && !dteBuffer) { if (optVerdict !== 'PROHIBITED') optVerdict = 'VIOLATION_LIKELY'; activeDefeaters.push('pre_event_iv_crush_exposure'); }
+    if (wideOpt && !tightChain) { if (optVerdict !== 'PROHIBITED') optVerdict = 'VIOLATION_LIKELY'; activeDefeaters.push('wide_illiquid_option_spread'); }
   }
 
   const riskCapExceeded = riskPctActual !== null && riskPctActual > (maxRiskPct + 1e-6);
   if (riskCapExceeded) activeDefeaters.push('risk_cap_exceeded');
 
+  // Lorenzen Personal Commitment Store Cross-Check
+  const commitmentContradictions = evaluateCommitments(plan, metrics, activeDefeaters, commitments, dailyRealizedR);
+  const hardCommitmentBlock = commitmentContradictions.some((c) => c.severity === 'HARD');
+
   const kleeneStatus = missingFields.length > 0 ? 'INSUFFICIENT_FACTS' : 'VERIFIED';
   let gateStatus = 'ALIGNED';
-  if (kleeneStatus === 'INSUFFICIENT_FACTS' || riskCapExceeded || execVerdict === 'PROHIBITED' || optVerdict === 'PROHIBITED') {
+  if (kleeneStatus === 'INSUFFICIENT_FACTS' || riskCapExceeded || execVerdict === 'PROHIBITED' || optVerdict === 'PROHIBITED' || hardCommitmentBlock) {
     gateStatus = 'BLOCKED';
-  } else if (execVerdict === 'VIOLATION_LIKELY' || optVerdict === 'VIOLATION_LIKELY' || !thesis) {
+  } else if (execVerdict === 'VIOLATION_LIKELY' || optVerdict === 'VIOLATION_LIKELY' || !thesis || commitmentContradictions.length > 0) {
     gateStatus = 'CAUTION';
     if (!thesis) activeDefeaters.push('missing_written_thesis');
   }
@@ -328,19 +372,42 @@ function evaluatePreTradePlan(raw) {
     ? formatOccSymbol(symbol, expiration, (strategy.includes('put') || optionType === 'put') ? 'P' : 'C', strike || shortStrike || longStrike)
     : '';
 
-  const proofCore = { planId, symbol, strategy, gateStatus, kleeneStatus, missingFields, metrics, activeDefeaters };
+  const falsificationPredicate = stopPrice != null
+    ? `Falsified if ${symbol} breaches hard stop at $${stopPrice}.`
+    : (metrics.breakeven != null
+      ? `Falsified if ${symbol} fails to hold breakeven $${metrics.breakeven} or reaches max defined loss.`
+      : (thesis || 'UNSPECIFIED'));
+
+  const proofCore = { planId, mode, symbol, strategy, gateStatus, kleeneStatus, missingFields, metrics, activeDefeaters };
+  const proofHash = sha256Hex(proofCore, 16);
+  const clientOrderId = `neev_${mode.toLowerCase()}_${sha256Hex({ planId, symbol, strategy, mode }, 16)}`;
+  const envelopeCore = {
+    planId, clientOrderId, mode, brokerVenue, symbol, strategy,
+    kleeneStatus, gateStatus, proofHash, falsificationPredicate,
+    commitmentContradictions, liveArmed,
+  };
+  const envelopeHash = sha256Hex(envelopeCore, 24);
+
   const verdict = {
     planId,
+    mode,
+    brokerVenue,
     gateStatus,
     kleeneStatus,
     missingFields,
     computedMetrics: metrics,
     activeDefeaters,
+    commitmentContradictions,
     occSymbol,
     steelmanCounter: buildSteelmanCounter(plan, metrics, activeDefeaters),
     toulminWarrant: warrant,
     toulminRebuttal: rebuttal,
-    proofHash: sha256Short(proofCore),
+    proofHash,
+    proofEnvelope: {
+      ...envelopeCore,
+      envelopeHash,
+      sealedAt: new Date().toISOString(),
+    },
   };
 
   return { plan, verdict };
@@ -385,19 +452,19 @@ function evaluateAutopsy(trade, priorClosedTrades = [], postFactors = {}, notes 
 
   const qs = [];
   if (processQuadrant === 'LUCKY_BAD_HABIT') {
-    qs.push(`You made +$${pnl.toFixed(2)} on ${trade.symbol}, yet your process violated [${tags.join(', ') || 'pre-trade discipline'}]. If you repeated this exact rule breach 20 times, would expectancy remain positive?`);
-    qs.push('What single pre-trade guardrail converts this lucky profit into a repeatable, defined-risk edge?');
+    qs.push(`You made +$${pnl.toFixed(2)} on ${trade.symbol} (${trade.mode || 'PAPER'}), yet your process violated [${tags.join(', ') || 'pre-trade discipline'}]. If repeated 20 times, would expectancy remain positive?`);
+    qs.push('What commitment rule converts this lucky profit into a repeatable, defined-risk edge?');
   } else if (processQuadrant === 'PREVENTABLE_LOSS') {
-    qs.push(`This -$${Math.abs(pnl).toFixed(2)} loss on ${trade.symbol} occurred after [${tags.join(', ') || 'overriding the gate'}]. Which active pre-trade defeater warned you before entry?`);
-    qs.push('How much drawdown would you have avoided by honoring the Kleene/Prakken gate?');
+    qs.push(`This -$${Math.abs(pnl).toFixed(2)} loss on ${trade.symbol} (${trade.mode || 'PAPER'}) followed [${tags.join(', ') || 'overriding the gate'}]. Which pre-trade defeater warned you before entry?`);
+    qs.push('How much drawdown would honoring your Lorenzen Commitment Store have avoided?');
   } else if (processQuadrant === 'GOOD_PROCESS_LOSS') {
-    qs.push(`You honored your plan on ${trade.symbol} and capped the loss cleanly at ${rMult.toFixed(2)}R. Was the invalidation level technically sound, or did routine volatility stop you out?`);
+    qs.push(`You honored your falsification stop on ${trade.symbol} (${rMult.toFixed(2)}R). Was the invalidation level technically sound?`);
   } else {
-    qs.push(`Clean execution on ${trade.symbol} (+${rMult.toFixed(2)}R). Which market-regime condition actually drove this win—and what falsifies it next time?`);
+    qs.push(`Clean execution on ${trade.symbol} (+${rMult.toFixed(2)}R). Which regime condition drove this win—and what falsifies it next time?`);
   }
   for (const tg of tags) {
     if (counts[tg] >= 2) {
-      qs.push(`Trade Memory Alert: '${tg}' has now appeared in ${counts[tg]} trades. What pre-market checklist rule will break this recurring leak?`);
+      qs.push(`Trade Memory Alert: '${tg}' has now appeared in ${counts[tg]} trades. What pre-market rule will eliminate this leak?`);
       break;
     }
   }
@@ -408,7 +475,7 @@ function evaluateAutopsy(trade, priorClosedTrades = [], postFactors = {}, notes 
     mistakeTags: tags,
     postFactors: overrides,
     toulminWarrant: 'A completed trade reflects repeatable edge when pre-trade invalidation, position sizing, and written thesis rules were honored regardless of short-run P&L.',
-    toulminRebuttal: 'Widening a stop mid-trade, overriding a pre-trade defeater without a documented hedge, or revenge-trading after a loss invalidates process discipline even if the trade accidentally closed green.',
+    toulminRebuttal: 'Widening a stop mid-trade, overriding a pre-trade defeater, or revenge-trading invalidates process discipline even on a green trade.',
     socraticElenchusQuestions: qs,
     traderNotes: String(notes || '').slice(0, 500),
   };
@@ -424,7 +491,7 @@ function buildSocraticDebrief(trade) {
         { speaker_label: 'DESK TRADER', text: `I made +$${Number(trade.realizedPnl || 0).toFixed(2)} on ${trade.symbol}. Why is that flagged as a Lucky Bad Habit?` },
         { speaker_label: 'RISK MENTOR', text: 'Because short-run profit after breaching a stop or event defeater reinforces the exact behavior that later causes asymmetric account blow-ups.' },
         { speaker_label: 'DEVIL\'S ADVOCATE', text: 'If you ran that same rule override 25 times across shifting volatility regimes, one tail loss would erase multiple lucky wins.' },
-        { speaker_label: 'RISK MENTOR', text: 'Audit process independently of P&L: log the rule breach honestly and tighten your pre-trade gate before scaling position size.' },
+        { speaker_label: 'RISK MENTOR', text: 'Audit process independently of P&L: log the rule breach honestly and tighten your Commitment Store before scaling live size.' },
       ],
     };
   }
@@ -433,7 +500,7 @@ function buildSocraticDebrief(trade) {
       title: 'Socratic Debrief: Event Implied Volatility Crush',
       beats: [
         { speaker_label: 'DESK TRADER', text: `Why can a long option on ${trade.symbol} lose money right after earnings even when the stock moves in my direction?` },
-        { speaker_label: 'OPTIONS MENTOR', text: 'Pre-event uncertainty inflates implied volatility; the moment the catalyst resolves, Vega contraction deflates extrinsic premium immediately.' },
+        { speaker_label: 'OPTIONS MENTOR', text: 'Pre-event uncertainty inflates implied volatility; once the catalyst resolves, Vega contraction deflates extrinsic premium immediately.' },
         { speaker_label: 'DEVIL\'S ADVOCATE', text: 'Unless the actual price move beats the market-priced implied move, a naked short-dated buyer loses to IV crush and rapid theta.' },
         { speaker_label: 'OPTIONS MENTOR', text: 'Neutralize event Vega with a defined-risk vertical spread or maintain a 30+ DTE exit buffer well clear of the catalyst.' },
       ],
@@ -442,15 +509,16 @@ function buildSocraticDebrief(trade) {
   return {
     title: 'Socratic Debrief: Drawdown Asymmetry & Expectancy',
     beats: [
-      { speaker_label: 'DESK TRADER', text: `How does ${trade.symbol} (${trade.strategy.replaceAll('_', ' ')}) affect my long-run trade expectancy?` },
+      { speaker_label: 'DESK TRADER', text: `How does ${trade.symbol} (${String(trade.strategy || '').replaceAll('_', ' ')}) affect my long-run expectancy?` },
       { speaker_label: 'RISK MENTOR', text: 'True expectancy equals (Win Rate × Avg Win R) minus (Loss Rate × Avg Loss R). One unplanned oversized loss drags expectancy negative fast.' },
       { speaker_label: 'DEVIL\'S ADVOCATE', text: 'Drawdown math is nonlinear: a 50% loss requires a 100% gain just to recover back to breakeven.' },
-      { speaker_label: 'RISK MENTOR', text: 'Keep per-trade risk strictly capped at or below 2% equity, honor pre-trade invalidation, and track Aligned vs. Overridden expectancy.' },
+      { speaker_label: 'RISK MENTOR', text: 'Keep per-trade risk strictly capped at or below 2% equity, honor pre-trade falsification, and graduate to LIVE only after proven aligned PAPER expectancy.' },
     ],
   };
 }
 
-function parseCsvRows(csvText) {
+function parseCsvRows(csvText, mode = 'PAPER') {
+  const normMode = String(mode || 'PAPER').toUpperCase() === 'LIVE' ? 'LIVE' : 'PAPER';
   const lines = String(csvText || '').trim().split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length < 2) return { broker: 'generic', trades: [] };
   const splitLine = (line) => line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
@@ -474,125 +542,164 @@ function parseCsvRows(csvText) {
     return { und: clean, occ: '', isOpt: false, strat: 'long_stock' };
   };
 
-  const fills = [];
-  for (let i = 1; i < lines.length; i += 1) {
-    const vals = splitLine(lines[i]);
-    const row = {};
-    headers.forEach((h, idx) => { row[h] = vals[idx] ?? ''; });
-
-    if (broker === 'thinkorswim') {
+  let fills = [];
+  if (broker === 'thinkorswim') {
+    // v0.2 Multi-leg grouping for ThinkOrSwim vertical spreads & 4-leg iron condors
+    const optGroups = new Map();
+    for (let i = 1; i < lines.length; i += 1) {
+      const vals = splitLine(lines[i]);
+      const row = {};
+      headers.forEach((h, idx) => { row[h] = vals[idx] ?? ''; });
       const sym = (row.symbol || '').toUpperCase();
+      if (!sym) continue;
       const side = (row.side || '').toUpperCase().startsWith('B') ? 'buy' : 'sell';
       const pos = (row['pos effect'] || '').toUpperCase().includes('OPEN') ? 'OPEN' : 'CLOSE';
       const qty = Math.abs(toNum(row.qty));
-      const px = toNum(row['net price'] || row.price);
+      const px = Math.abs(toNum(row['net price'] || row.price));
       const otype = (row.type || '').toUpperCase();
       const strike = toNum(row.strike);
       const isOpt = otype === 'CALL' || otype === 'PUT' || strike > 0;
-      const occ = isOpt && strike > 0 ? formatOccSymbol(sym, row.exp || '', otype || 'C', strike) : '';
-      fills.push({
-        symbol: sym,
-        occSymbol: occ,
-        assetType: isOpt ? 'option' : 'equity',
-        strategy: isOpt ? (otype === 'PUT' ? 'long_put' : 'long_call') : (side === 'buy' ? 'long_stock' : 'short_stock'),
-        side,
-        pos,
-        quantity: qty,
-        price: px,
-        timestamp: row['exec time'] || new Date().toISOString(),
-      });
-    } else if (broker === 'ibkr') {
-      const info = inferOcc(row.symbol);
-      const qtyRaw = toNum(row.quantity);
-      const side = qtyRaw >= 0 ? 'buy' : 'sell';
-      const code = (row.code || '').toUpperCase();
-      const pos = code.includes('O') ? 'OPEN' : (code.includes('C') ? 'CLOSE' : 'AUTO');
-      fills.push({
-        symbol: info.und,
-        occSymbol: info.occ,
-        assetType: info.isOpt || (row['asset category'] || '').toLowerCase().includes('opt') ? 'option' : 'equity',
-        strategy: info.isOpt ? info.strat : (side === 'buy' ? 'long_stock' : 'short_stock'),
-        side,
-        pos,
-        quantity: Math.abs(qtyRaw),
-        price: toNum(row['t. price'] || row.tradeprice),
-        timestamp: row['date/time'] || new Date().toISOString(),
-      });
-    } else if (broker === 'tastytrade') {
-      const info = inferOcc(row.symbol);
-      const action = (row.action || '').toUpperCase();
-      const side = action.includes('BUY') ? 'buy' : 'sell';
-      const pos = action.includes('OPEN') ? 'OPEN' : (action.includes('CLOSE') ? 'CLOSE' : 'AUTO');
-      fills.push({
-        symbol: info.und,
-        occSymbol: info.occ,
-        assetType: info.isOpt || (row['instrument type'] || '').toLowerCase().includes('option') ? 'option' : 'equity',
-        strategy: info.isOpt ? info.strat : (side === 'buy' ? 'long_stock' : 'short_stock'),
-        side,
-        pos,
-        quantity: Math.abs(toNum(row.quantity)),
-        price: Math.abs(toNum(row['average price'] || row.price)),
-        timestamp: row.date || new Date().toISOString(),
-      });
-    } else if (broker === 'robinhood') {
-      const info = inferOcc(row.instrument);
-      const code = (row['trans code'] || '').toUpperCase();
-      const side = ['BUY', 'BTO', 'BTC'].includes(code) ? 'buy' : 'sell';
-      const pos = ['BUY', 'BTO', 'STO'].includes(code) ? 'OPEN' : (['SELL', 'STC', 'BTC'].includes(code) ? 'CLOSE' : 'AUTO');
-      fills.push({
-        symbol: info.und,
-        occSymbol: info.occ,
-        assetType: info.isOpt || ['BTO', 'STC', 'STO', 'BTC'].includes(code) ? 'option' : 'equity',
-        strategy: info.isOpt ? info.strat : (side === 'buy' ? 'long_stock' : 'short_stock'),
-        side,
-        pos,
-        quantity: Math.abs(toNum(row.quantity)),
-        price: Math.abs(toNum(row.price)),
-        timestamp: row['activity date'] || new Date().toISOString(),
-      });
-    } else {
-      const sym = (row.symbol || '').toUpperCase();
-      const strat = (row.strategy || 'long_stock').toLowerCase();
-      const isOpt = !EQUITY_STRATEGIES.has(strat);
-      const exitPx = row.exit_price !== '' && row.exit_price !== undefined ? toNum(row.exit_price) : null;
-      fills.push({
-        symbol: sym,
-        occSymbol: row.occ_symbol || '',
-        assetType: isOpt ? 'option' : 'equity',
-        strategy: strat,
-        side: (row.side || 'buy').toLowerCase(),
-        pos: exitPx !== null ? 'ROUNDTRIP' : 'AUTO',
-        quantity: Math.abs(toNum(row.quantity || row.qty)),
-        price: toNum(row.entry_price || row.price),
-        exitPrice: exitPx,
-        plannedRisk: row.planned_risk_dollars ? toNum(row.planned_risk_dollars) : null,
-        timestamp: row.opened_at || new Date().toISOString(),
-      });
+      const exp = row.exp || '';
+      const ts = row['exec time'] || '';
+      if (!isOpt) {
+        fills.push({ symbol: sym, occSymbol: '', assetType: 'equity', strategy: side === 'buy' ? 'long_stock' : 'short_stock', side, pos, quantity: qty, price: px, timestamp: ts });
+      } else {
+        const gkey = `${ts}|${sym}|${exp}|${pos}`;
+        const list = optGroups.get(gkey) || [];
+        list.push({ symbol: sym, optionType: otype.toLowerCase(), strike, exp, side, pos, quantity: qty, price: px, occSymbol: formatOccSymbol(sym, exp, otype || 'C', strike), timestamp: ts });
+        optGroups.set(gkey, list);
+      }
+    }
+    for (const legs of optGroups.values()) {
+      if (legs.length === 2 && legs[0].optionType === legs[1].optionType) {
+        const buys = legs.filter((l) => l.side === 'buy');
+        const sells = legs.filter((l) => l.side === 'sell');
+        if (buys.length === 1 && sells.length === 1) {
+          const width = Math.abs(buys[0].strike - sells[0].strike);
+          const netPx = roundTo(Math.abs(sells[0].price - buys[0].price), 4);
+          const pos = legs[0].pos;
+          const isCredit = pos === 'OPEN' ? (sells[0].price >= buys[0].price) : (buys[0].price >= sells[0].price);
+          const keyOcc = `${legs[0].symbol}_${legs[0].exp}_${legs[0].optionType}_${Math.min(buys[0].strike, sells[0].strike)}_${Math.max(buys[0].strike, sells[0].strike)}`;
+          fills.push({
+            symbol: legs[0].symbol,
+            occSymbol: keyOcc.slice(0, 32),
+            assetType: 'option',
+            strategy: isCredit ? 'vertical_credit_spread' : 'vertical_debit_spread',
+            side: isCredit ? 'sell' : 'buy',
+            pos,
+            quantity: Math.min(buys[0].quantity, sells[0].quantity),
+            price: netPx,
+            plannedRisk: isCredit ? roundTo((width - netPx) * Math.min(buys[0].quantity, sells[0].quantity) * 100, 2) : roundTo(netPx * Math.min(buys[0].quantity, sells[0].quantity) * 100, 2),
+            timestamp: legs[0].timestamp,
+          });
+          continue;
+        }
+      }
+      if (legs.length === 4) {
+        const puts = legs.filter((l) => l.optionType === 'put');
+        const calls = legs.filter((l) => l.optionType === 'call');
+        if (puts.length === 2 && calls.length === 2) {
+          const width = Math.max(Math.abs(puts[0].strike - puts[1].strike), Math.abs(calls[0].strike - calls[1].strike));
+          const netCredit = roundTo(Math.abs(legs.filter((l) => l.side === 'sell').reduce((a, l) => a + l.price, 0) - legs.filter((l) => l.side === 'buy').reduce((a, l) => a + l.price, 0)), 4);
+          const qty = Math.min(...legs.map((l) => l.quantity));
+          fills.push({
+            symbol: legs[0].symbol,
+            occSymbol: `${legs[0].symbol}_${legs[0].exp}_IC`.slice(0, 32),
+            assetType: 'option',
+            strategy: 'iron_condor',
+            side: 'sell',
+            pos: legs[0].pos,
+            quantity: qty,
+            price: netCredit,
+            plannedRisk: roundTo(Math.max(50, (width - netCredit) * qty * 100), 2),
+            timestamp: legs[0].timestamp,
+          });
+          continue;
+        }
+      }
+      for (const leg of legs) {
+        fills.push({
+          symbol: leg.symbol, occSymbol: leg.occSymbol, assetType: 'option',
+          strategy: leg.optionType === 'put' ? 'long_put' : 'long_call',
+          side: leg.side, pos: leg.pos, quantity: leg.quantity, price: leg.price, timestamp: leg.timestamp,
+        });
+      }
+    }
+  } else {
+    for (let i = 1; i < lines.length; i += 1) {
+      const vals = splitLine(lines[i]);
+      const row = {};
+      headers.forEach((h, idx) => { row[h] = vals[idx] ?? ''; });
+      if (broker === 'ibkr') {
+        const info = inferOcc(row.symbol);
+        const qtyRaw = toNum(row.quantity);
+        const side = qtyRaw >= 0 ? 'buy' : 'sell';
+        const code = (row.code || '').toUpperCase();
+        fills.push({
+          symbol: info.und, occSymbol: info.occ,
+          assetType: info.isOpt || (row['asset category'] || '').toLowerCase().includes('opt') ? 'option' : 'equity',
+          strategy: info.isOpt ? info.strat : (side === 'buy' ? 'long_stock' : 'short_stock'),
+          side, pos: code.includes('O') ? 'OPEN' : (code.includes('C') ? 'CLOSE' : 'AUTO'),
+          quantity: Math.abs(qtyRaw), price: toNum(row['t. price'] || row.tradeprice), timestamp: row['date/time'] || '',
+        });
+      } else if (broker === 'tastytrade') {
+        const info = inferOcc(row.symbol);
+        const action = (row.action || '').toUpperCase();
+        const side = action.includes('BUY') ? 'buy' : 'sell';
+        fills.push({
+          symbol: info.und, occSymbol: info.occ,
+          assetType: info.isOpt || (row['instrument type'] || '').toLowerCase().includes('option') ? 'option' : 'equity',
+          strategy: info.isOpt ? info.strat : (side === 'buy' ? 'long_stock' : 'short_stock'),
+          side, pos: action.includes('OPEN') ? 'OPEN' : (action.includes('CLOSE') ? 'CLOSE' : 'AUTO'),
+          quantity: Math.abs(toNum(row.quantity)), price: Math.abs(toNum(row['average price'] || row.price)), timestamp: row.date || '',
+        });
+      } else if (broker === 'robinhood') {
+        const info = inferOcc(row.instrument);
+        const code = (row['trans code'] || '').toUpperCase();
+        const side = ['BUY', 'BTO', 'BTC'].includes(code) ? 'buy' : 'sell';
+        fills.push({
+          symbol: info.und, occSymbol: info.occ,
+          assetType: info.isOpt || ['BTO', 'STC', 'STO', 'BTC'].includes(code) ? 'option' : 'equity',
+          strategy: info.isOpt ? info.strat : (side === 'buy' ? 'long_stock' : 'short_stock'),
+          side, pos: ['BUY', 'BTO', 'STO'].includes(code) ? 'OPEN' : (['SELL', 'STC', 'BTC'].includes(code) ? 'CLOSE' : 'AUTO'),
+          quantity: Math.abs(toNum(row.quantity)), price: Math.abs(toNum(row.price)), timestamp: row['activity date'] || '',
+        });
+      } else {
+        const sym = (row.symbol || '').toUpperCase();
+        const strat = (row.strategy || 'long_stock').toLowerCase();
+        const isOpt = !EQUITY_STRATEGIES.has(strat);
+        const exitPx = row.exit_price !== '' && row.exit_price !== undefined ? toNum(row.exit_price) : null;
+        fills.push({
+          symbol: sym, occSymbol: row.occ_symbol || '', assetType: isOpt ? 'option' : 'equity', strategy: strat,
+          side: (row.side || 'buy').toLowerCase(), pos: exitPx !== null ? 'ROUNDTRIP' : 'AUTO',
+          quantity: Math.abs(toNum(row.quantity || row.qty)), price: toNum(row.entry_price || row.price),
+          exitPrice: exitPx, plannedRisk: row.planned_risk_dollars ? toNum(row.planned_risk_dollars) : null, timestamp: row.opened_at || '',
+        });
+      }
     }
   }
 
   const openLots = new Map();
   const trades = [];
+  const venue = ALLOWED_VENUES.has(broker) ? broker : 'generic';
 
-  const makeTradeRecord = (opener, exitPrice, closedAt) => {
+  const makeTradeRecord = (opener, exitPrice) => {
     const mult = opener.assetType === 'equity' ? 1 : 100;
     const estRisk = opener.plannedRisk || Math.max(50, roundTo(opener.price * opener.quantity * mult * 0.05, 2));
     const closed = exitPrice !== null && exitPrice !== undefined;
     const realizedPnl = closed
-      ? computeRealizedPnl({
-          strategy: opener.strategy,
-          side: opener.side,
-          quantity: opener.quantity,
-          entryPrice: opener.price,
-          exitPrice,
-        })
+      ? computeRealizedPnl({ strategy: opener.strategy, side: opener.side, quantity: opener.quantity, entryPrice: opener.price, exitPrice })
       : null;
     const rMultiple = closed && estRisk > 0 ? roundTo(realizedPnl / estRisk, 3) : null;
     const trd = {
       tradeId: `trd_${crypto.randomBytes(6).toString('hex')}`,
       planId: '',
+      mode: normMode,
+      brokerVenue: venue,
+      clientOrderId: '',
+      envelopeHash: '',
       symbol: opener.symbol,
-      occSymbol: opener.occSymbol || '',
+      occSymbol: (opener.occSymbol || '').slice(0, 32),
       assetType: opener.assetType,
       strategy: opener.strategy,
       side: opener.side,
@@ -603,14 +710,14 @@ function parseCsvRows(csvText) {
       fillSource: 'csv',
       gateStatus: 'OVERRIDDEN',
       overridden: true,
-      overrideReason: `Imported from ${broker} CSV without a prior pre-trade plan.`,
+      overrideReason: `Imported (${normMode}) from ${broker} CSV without a prior pre-trade plan.`,
       status: closed ? 'CLOSED' : 'OPEN',
       realizedPnl,
       rMultiple,
       processQuadrant: '',
       mistakeTags: ['unplanned_no_pre_trade_gate'],
       openedAt: new Date().toISOString(),
-      closedAt: closed ? (closedAt || new Date().toISOString()) : null,
+      closedAt: closed ? new Date().toISOString() : null,
     };
     if (closed) {
       const autopsy = evaluateAutopsy(trd, [], {});
@@ -623,31 +730,80 @@ function parseCsvRows(csvText) {
 
   for (const f of fills) {
     if (!(f.quantity > 0) || !f.symbol) continue;
-    if (f.pos === 'ROUNDTRIP') {
-      trades.push(makeTradeRecord(f, f.exitPrice, new Date().toISOString()));
-      continue;
-    }
+    if (f.pos === 'ROUNDTRIP') { trades.push(makeTradeRecord(f, f.exitPrice)); continue; }
     const key = f.occSymbol || f.symbol;
     const queue = openLots.get(key) || [];
     const isClose = f.pos === 'CLOSE' || (f.pos === 'AUTO' && queue.length > 0 && queue[0].side !== f.side);
     if (isClose && queue.length > 0) {
       const opener = queue.shift();
-      trades.push(makeTradeRecord({ ...opener, quantity: Math.min(opener.quantity, f.quantity) }, f.price, new Date().toISOString()));
+      trades.push(makeTradeRecord({ ...opener, quantity: Math.min(opener.quantity, f.quantity) }, f.price));
     } else {
       queue.push(f);
       openLots.set(key, queue);
     }
   }
   for (const queue of openLots.values()) {
-    for (const opener of queue) trades.push(makeTradeRecord(opener, null, null));
+    for (const opener of queue) trades.push(makeTradeRecord(opener, null));
   }
 
-  return { broker, parsedFills: fills.length, trades };
+  return { broker, mode: normMode, parsedFills: fills.length, trades };
 }
 
-function computeScoreboard(trades = []) {
-  const closed = trades.filter((t) => t.status === 'CLOSED' && t.realizedPnl !== null && t.realizedPnl !== undefined);
-  const openCount = trades.filter((t) => t.status === 'OPEN').length;
+function evaluateGraduationGate(paperTrades, liveTrades) {
+  const closedLive = liveTrades.filter((t) => t.status === 'CLOSED');
+  const recentLive = [...closedLive].sort((a, b) => String(b.closedAt || '').localeCompare(String(a.closedAt || '')));
+  let consecLivePreventable = 0;
+  for (const t of recentLive) {
+    if (t.processQuadrant === 'PREVENTABLE_LOSS') consecLivePreventable += 1;
+    else break;
+  }
+  if (consecLivePreventable >= 2) {
+    return {
+      recommendation: 'DEMOTE_TO_PAPER',
+      reason: `Live tilt alert: ${consecLivePreventable} consecutive PREVENTABLE_LOSS live trades detected. Drop back to PAPER until discipline resets.`,
+      blockers: ['Reset discipline in PAPER before risking more live capital.'],
+      paperProgress: { alignedPaperTrades: 0, requiredAlignedTrades: 10 },
+    };
+  }
+
+  const closedPaper = paperTrades.filter((t) => t.status === 'CLOSED');
+  const alignedPaper = closedPaper.filter((t) => !t.overridden);
+  const overriddenPaper = closedPaper.filter((t) => Boolean(t.overridden));
+  const overrideRate = closedPaper.length ? (overriddenPaper.length / closedPaper.length) : 0;
+  const avgAlignedR = alignedPaper.length
+    ? roundTo(alignedPaper.reduce((acc, t) => acc + Number(t.rMultiple || 0), 0) / alignedPaper.length, 3)
+    : 0;
+
+  const blockers = [];
+  if (alignedPaper.length < 10) blockers.push(`Log ${10 - alignedPaper.length} more closed ALIGNED paper trade(s) (${alignedPaper.length}/10).`);
+  if (alignedPaper.length > 0 && avgAlignedR <= 0) blockers.push(`Aligned paper avg R (${avgAlignedR}R) must be > 0.0R.`);
+  if (closedPaper.length > 0 && overrideRate > 0.2) blockers.push(`Paper override rate (${(overrideRate * 100).toFixed(1)}%) exceeds <= 20% bar.`);
+
+  const ready = blockers.length === 0;
+  return {
+    recommendation: ready ? 'READY_FOR_LIVE' : 'STAY_IN_PAPER',
+    reason: ready
+      ? `Paper discipline verified (${alignedPaper.length} aligned trades, avg ${avgAlignedR}R, ${(overrideRate * 100).toFixed(1)}% overrides). Ready to promote carefully to LIVE.`
+      : 'Continue building verified aligned expectancy in PAPER before scaling live capital.',
+    blockers,
+    paperProgress: {
+      closedPaperTrades: closedPaper.length,
+      alignedPaperTrades: alignedPaper.length,
+      requiredAlignedTrades: 10,
+      avgAlignedR,
+      overrideRatePct: roundTo(overrideRate * 100, 1),
+    },
+  };
+}
+
+function computeScoreboard(trades = [], modeFilter = 'ALL') {
+  const normFilter = String(modeFilter || 'ALL').toUpperCase();
+  const paperTrades = trades.filter((t) => (t.mode || 'PAPER') === 'PAPER');
+  const liveTrades = trades.filter((t) => (t.mode || 'PAPER') === 'LIVE');
+  const scoped = normFilter === 'PAPER' ? paperTrades : (normFilter === 'LIVE' ? liveTrades : trades);
+
+  const closed = scoped.filter((t) => t.status === 'CLOSED' && t.realizedPnl !== null && t.realizedPnl !== undefined);
+  const openCount = scoped.filter((t) => t.status === 'OPEN').length;
 
   const bucketStats = (items) => {
     const n = items.length;
@@ -671,6 +827,9 @@ function computeScoreboard(trades = []) {
   for (const t of closed) {
     const q = t.processQuadrant || (!t.overridden ? (Number(t.realizedPnl) >= 0 ? 'DISCIPLINED_WIN' : 'GOOD_PROCESS_LOSS') : (Number(t.realizedPnl) >= 0 ? 'LUCKY_BAD_HABIT' : 'PREVENTABLE_LOSS'));
     if (matrix[q] !== undefined) matrix[q] += 1;
+  }
+  // Repeat mistake radar spans BOTH PAPER and LIVE so habits never leak across modes
+  for (const t of trades.filter((x) => x.status === 'CLOSED')) {
     for (const tg of (t.mistakeTags || [])) {
       const cur = tagMap.get(tg) || { tag: tg, count: 0, netPnl: 0 };
       cur.count += 1;
@@ -686,14 +845,18 @@ function computeScoreboard(trades = []) {
   const repeatMistakeRadar = [...tagMap.values()].sort((a, b) => b.count - a.count).slice(0, 8);
 
   return {
-    totalTrades: trades.length,
+    modeFilter: normFilter,
+    totalTrades: scoped.length,
     openCount,
     closedCount: closed.length,
+    paperCount: paperTrades.length,
+    liveCount: liveTrades.length,
     alignedBucket: bucketStats(aligned),
     overriddenBucket: bucketStats(overridden),
     preventableLossDollars,
     processMatrix: matrix,
     repeatMistakeRadar,
+    graduationGate: evaluateGraduationGate(paperTrades, liveTrades),
   };
 }
 
@@ -702,7 +865,8 @@ app.use(express.json({ limit: '256kb' }));
 app.use(express.static(PUBLIC_DIR));
 
 app.get('/favicon.ico', (_req, res) => res.status(204).end());
-app.get('/health', (_req, res) => res.json({ status: 'ok', app: 'neev-trade-lab' }));
+app.get('/health', (_req, res) => res.json({ status: 'ok', app: 'neev-trade-lab', version: '0.2.0' }));
+app.get('/api/commitments/defaults', (_req, res) => res.json({ commitments: DEFAULT_COMMITMENTS }));
 
 app.get('/api/alpaca/status', (_req, res) => {
   const rawUrl = (process.env.APCA_API_BASE_URL || 'https://paper-api.alpaca.markets').trim();
@@ -724,24 +888,22 @@ app.get('/api/samples/csv', (_req, res) => {
 });
 
 app.post('/api/gate/evaluate', (req, res) => {
-  try {
-    res.json(evaluatePreTradePlan(req.body || {}));
-  } catch (err) {
-    res.status(400).json({ error: String(err.message || err) });
-  }
+  try { res.json(evaluatePreTradePlan(req.body || {})); }
+  catch (err) { res.status(400).json({ error: String(err.message || err) }); }
 });
 
 app.post('/api/parse/csv', (req, res) => {
   try {
     let csvText = String(req.body?.csvText || '');
     const sampleName = String(req.body?.sampleName || '').trim();
+    const mode = String(req.body?.mode || 'PAPER');
     if (!csvText && sampleName) {
       const target = path.join(SAMPLE_DIR, path.basename(sampleName));
       if (!fs.existsSync(target)) return res.status(404).json({ error: `Sample not found: ${sampleName}` });
       csvText = fs.readFileSync(target, 'utf-8');
     }
     if (!csvText.trim()) return res.status(400).json({ error: 'CSV content is empty.' });
-    res.json(parseCsvRows(csvText));
+    res.json(parseCsvRows(csvText, mode));
   } catch (err) {
     res.status(400).json({ error: String(err.message || err) });
   }
@@ -754,30 +916,19 @@ app.post('/api/autopsy/evaluate', (req, res) => {
     const exitPrice = optNum(req.body?.exitPrice ?? trade.exitPrice);
     if (exitPrice === null) return res.status(400).json({ error: 'exitPrice is required' });
     const realizedPnl = computeRealizedPnl({
-      strategy: trade.strategy,
-      side: trade.side,
-      quantity: Number(trade.quantity || 1),
-      entryPrice: Number(trade.entryPrice || 0),
-      exitPrice,
+      strategy: trade.strategy, side: trade.side,
+      quantity: Number(trade.quantity || 1), entryPrice: Number(trade.entryPrice || 0), exitPrice,
     });
     const risk = Number(trade.plannedRiskDollars || 100);
     const rMultiple = risk > 0 ? roundTo(realizedPnl / risk, 3) : 0;
     const closedTrade = {
-      ...trade,
-      exitPrice: roundTo(exitPrice, 4),
-      realizedPnl,
-      rMultiple,
-      status: 'CLOSED',
-      closedAt: trade.closedAt || new Date().toISOString(),
+      ...trade, exitPrice: roundTo(exitPrice, 4), realizedPnl, rMultiple,
+      status: 'CLOSED', closedAt: trade.closedAt || new Date().toISOString(),
     };
     const prior = Array.isArray(req.body?.priorClosedTrades) ? req.body.priorClosedTrades : [];
     const autopsy = evaluateAutopsy(closedTrade, prior, req.body?.postFactors || {}, req.body?.notes || '');
     res.json({
-      closedTrade: {
-        ...closedTrade,
-        processQuadrant: autopsy.processQuadrant,
-        mistakeTags: autopsy.mistakeTags,
-      },
+      closedTrade: { ...closedTrade, processQuadrant: autopsy.processQuadrant, mistakeTags: autopsy.mistakeTags },
       autopsy,
     });
   } catch (err) {
@@ -792,7 +943,8 @@ app.post('/api/autopsy/debrief', (req, res) => {
 
 app.post('/api/scoreboard/compute', (req, res) => {
   const trades = Array.isArray(req.body?.trades) ? req.body.trades : [];
-  res.json(computeScoreboard(trades));
+  const modeFilter = String(req.body?.modeFilter || 'ALL');
+  res.json(computeScoreboard(trades, modeFilter));
 });
 
 app.get('*', (_req, res) => {
@@ -802,5 +954,5 @@ app.get('*', (_req, res) => {
 const port = Number(process.env.PORT || 8080);
 const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
 app.listen(port, host, () => {
-  console.log(`Neev Trade Lab listening on http://localhost:${port}`);
+  console.log(`Neev Trade Lab v0.2 listening on http://localhost:${port}`);
 });

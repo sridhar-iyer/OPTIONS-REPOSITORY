@@ -1,37 +1,29 @@
 rules_version = '2';
 
-// Assumed Data Model:
+// Assumed Data Model (v0.2):
 //   Collection tradePlans (ID: planId) ->
-//     ownerId: string (required, immutable, <= 128), planId: string (required, immutable, <= 64, matches doc ID),
-//     symbol: string (required, <= 16), strategy: string (required, enum), assetType: string (required, 'equity'|'option'),
-//     accountEquity: number (required, >= 0), maxRiskPct: number (required, >= 0, <= 1),
-//     gateStatus: string (required, 'ALIGNED'|'CAUTION'|'BLOCKED'), kleeneStatus: string (required, 'VERIFIED'|'INSUFFICIENT_FACTS'),
-//     proofHash: string (required, <= 64), thesis: string (required, <= 1000), createdAt: string (required, immutable, <= 40)
+//     ownerId: string (required, immutable, <= 128), planId: string (required, immutable, == docId, <= 64),
+//     mode: string (required, immutable, 'PAPER'|'LIVE'), symbol: string (required, <= 16),
+//     strategy: string (required, enum), assetType: string (required, 'equity'|'option'),
+//     accountEquity: number (>= 0), maxRiskPct: number (0..1),
+//     gateStatus: string ('ALIGNED'|'CAUTION'|'BLOCKED'), kleeneStatus: string ('VERIFIED'|'INSUFFICIENT_FACTS'),
+//     proofHash: string (<= 64), clientOrderId: string (<= 64), envelopeHash: string (<= 64),
+//     falsificationPredicate: string (<= 500), thesis: string (<= 1000), createdAt: string (required, immutable, <= 40)
 //   Collection paperTrades (ID: tradeId) ->
-//     ownerId: string (required, immutable, <= 128), tradeId: string (required, immutable, <= 64, matches doc ID),
-//     planId: string (required, immutable, <= 64), symbol: string (required, immutable, <= 16),
-//     occSymbol: string (required, immutable, <= 32), assetType: string (required, immutable, 'equity'|'option'),
-//     strategy: string (required, immutable, enum), side: string (required, immutable, 'buy'|'sell'),
-//     quantity: number (required, immutable, > 0), entryPrice: number (required, immutable, >= 0),
-//     exitPrice: number|null (optional/nullable, >= 0), plannedRiskDollars: number (required, immutable, > 0),
-//     fillSource: string (required, immutable, 'ledger'|'csv'|'alpaca_paper'),
-//     gateStatus: string (required, immutable, 'ALIGNED'|'CAUTION'|'BLOCKED'|'OVERRIDDEN'),
-//     overridden: bool (required, immutable), overrideReason: string (required, immutable, <= 500),
-//     status: string (required, 'OPEN'|'CLOSED'), realizedPnl: number|null, rMultiple: number|null,
-//     processQuadrant: string (required, <= 32, enum or ''), mistakeTags: list (required, <= 12),
-//     openedAt: string (required, immutable, <= 40), closedAt: string|null (<= 40)
+//     ownerId: string (required, immutable, <= 128), tradeId: string (required, immutable, == docId, <= 64),
+//     planId: string (immutable, <= 64), mode: string (required, immutable, 'PAPER'|'LIVE'),
+//     brokerVenue: string (required, immutable, 'paper_ledger'|'thinkorswim'|'ibkr'|'tastytrade'|'robinhood'|'alpaca_paper'|'generic'),
+//     clientOrderId: string (immutable, <= 64), envelopeHash: string (immutable, <= 64),
+//     symbol..openedAt (immutable entry facts), exitPrice/realizedPnl/rMultiple/status/processQuadrant/mistakeTags/closedAt (mutable on OPEN->CLOSED)
+//   Collection commitments (ID: commitmentId) ->
+//     ownerId: string (required, immutable, <= 128), commitmentId: string (required, immutable, == docId, <= 80),
+//     key: string (required, immutable, <= 64), title: string (<= 120), description: string (<= 400),
+//     active: bool, threshold: number|null, updatedAt: string (<= 40)
 //
 // Access Matrix:
-//   Collection tradePlans ->
-//     get, list: owner only (resource.data.ownerId == request.auth.uid)
-//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid && planId == docId)
-//     update: owner only; ownerId, planId, createdAt immutable; validated by isValidTradePlan
-//     delete: owner only
-//   Collection paperTrades ->
-//     get, list: owner only (resource.data.ownerId == request.auth.uid)
-//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid && tradeId == docId)
-//     update: owner only; mutable fields restricted to ['exitPrice','realizedPnl','rMultiple','status','processQuadrant','mistakeTags','closedAt']; validated by isValidPaperTrade
-//     delete: owner only
+//   tradePlans -> get/list/delete: owner only; create: owner only (ownerId == auth.uid); update: owner only (audit/id fields immutable)
+//   paperTrades -> get/list/delete: owner only; create: owner only (ownerId == auth.uid + valid planId owner if non-empty); update: owner only on OPEN trades for close/autopsy fields only
+//   commitments -> get/list/delete: owner only; create: owner only (ownerId == auth.uid); update: owner only (ownerId/commitmentId/key immutable)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -60,20 +52,47 @@ service cloud.firestore {
       ];
     }
 
+    function isValidMistakeTags(tags) {
+      return tags is list
+        && tags.size() <= 12
+        && tags.hasOnly([
+          'margin_pdt_breach_under_25k',
+          'uncollared_illiquid_market_order',
+          'short_dte_pin_assignment_hazard',
+          'pre_event_iv_crush_exposure',
+          'wide_illiquid_option_spread',
+          'risk_cap_exceeded',
+          'missing_written_thesis',
+          'widened_stop_or_averaged_down',
+          'unplanned_revenge_reentry',
+          'overrode_pre_trade_defeater',
+          'unplanned_no_pre_trade_gate',
+          'daily_max_loss_2r_killswitch',
+          'max_risk_per_trade_2pct',
+          'no_pre_event_iv_crush',
+          'no_short_dte_pin_risk',
+          'limit_orders_only_options',
+          'written_falsification_required'
+        ]);
+    }
+
     function isValidTradePlan(data, docId) {
       return data.keys().hasAll([
-          'ownerId', 'planId', 'symbol', 'strategy', 'assetType',
+          'ownerId', 'planId', 'mode', 'symbol', 'strategy', 'assetType',
           'accountEquity', 'maxRiskPct', 'gateStatus', 'kleeneStatus',
-          'proofHash', 'thesis', 'createdAt'
+          'proofHash', 'clientOrderId', 'envelopeHash', 'falsificationPredicate',
+          'thesis', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'planId', 'symbol', 'strategy', 'assetType',
+          'ownerId', 'planId', 'mode', 'symbol', 'strategy', 'assetType',
           'accountEquity', 'maxRiskPct', 'gateStatus', 'kleeneStatus',
-          'proofHash', 'thesis', 'createdAt'
+          'proofHash', 'clientOrderId', 'envelopeHash', 'falsificationPredicate',
+          'thesis', 'createdAt'
         ])
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && data.planId is string && data.planId == docId && data.planId.size() <= 64
         && data.planId.matches('^[a-zA-Z0-9_-]+$')
+        && data.mode in ['PAPER', 'LIVE']
         && data.symbol is string && data.symbol.size() > 0 && data.symbol.size() <= 16
         && data.symbol.matches('^[A-Z0-9.-]+$')
         && data.strategy is string && isValidStrategy(data.strategy)
@@ -83,20 +102,25 @@ service cloud.firestore {
         && data.gateStatus in ['ALIGNED', 'CAUTION', 'BLOCKED']
         && data.kleeneStatus in ['VERIFIED', 'INSUFFICIENT_FACTS']
         && data.proofHash is string && data.proofHash.size() > 0 && data.proofHash.size() <= 64
+        && data.clientOrderId is string && data.clientOrderId.size() > 0 && data.clientOrderId.size() <= 64
+        && data.envelopeHash is string && data.envelopeHash.size() > 0 && data.envelopeHash.size() <= 64
+        && data.falsificationPredicate is string && data.falsificationPredicate.size() <= 500
         && data.thesis is string && data.thesis.size() <= 1000
         && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 40;
     }
 
     function isValidPaperTrade(data, docId) {
       return data.keys().hasAll([
-          'ownerId', 'tradeId', 'planId', 'symbol', 'occSymbol',
+          'ownerId', 'tradeId', 'planId', 'mode', 'brokerVenue',
+          'clientOrderId', 'envelopeHash', 'symbol', 'occSymbol',
           'assetType', 'strategy', 'side', 'quantity', 'entryPrice',
           'exitPrice', 'plannedRiskDollars', 'fillSource', 'gateStatus',
           'overridden', 'overrideReason', 'status', 'realizedPnl',
           'rMultiple', 'processQuadrant', 'mistakeTags', 'openedAt', 'closedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'tradeId', 'planId', 'symbol', 'occSymbol',
+          'ownerId', 'tradeId', 'planId', 'mode', 'brokerVenue',
+          'clientOrderId', 'envelopeHash', 'symbol', 'occSymbol',
           'assetType', 'strategy', 'side', 'quantity', 'entryPrice',
           'exitPrice', 'plannedRiskDollars', 'fillSource', 'gateStatus',
           'overridden', 'overrideReason', 'status', 'realizedPnl',
@@ -106,6 +130,10 @@ service cloud.firestore {
         && data.tradeId is string && data.tradeId == docId && data.tradeId.size() <= 64
         && data.tradeId.matches('^[a-zA-Z0-9_-]+$')
         && data.planId is string && data.planId.size() <= 64
+        && data.mode in ['PAPER', 'LIVE']
+        && data.brokerVenue in ['paper_ledger', 'thinkorswim', 'ibkr', 'tastytrade', 'robinhood', 'alpaca_paper', 'generic']
+        && data.clientOrderId is string && data.clientOrderId.size() <= 64
+        && data.envelopeHash is string && data.envelopeHash.size() <= 64
         && data.symbol is string && data.symbol.size() > 0 && data.symbol.size() <= 16
         && data.symbol.matches('^[A-Z0-9.-]+$')
         && data.occSymbol is string && data.occSymbol.size() <= 32
@@ -124,9 +152,30 @@ service cloud.firestore {
         && (data.realizedPnl == null || data.realizedPnl is number)
         && (data.rMultiple == null || data.rMultiple is number)
         && data.processQuadrant in ['', 'DISCIPLINED_WIN', 'GOOD_PROCESS_LOSS', 'LUCKY_BAD_HABIT', 'PREVENTABLE_LOSS']
-        && data.mistakeTags is list && data.mistakeTags.size() <= 12
+        && isValidMistakeTags(data.mistakeTags)
         && data.openedAt is string && data.openedAt.size() > 0 && data.openedAt.size() <= 40
-        && (data.closedAt == null || (data.closedAt is string && data.closedAt.size() <= 40));
+        && (data.closedAt == null || (data.closedAt is string && data.closedAt.size() > 0 && data.closedAt.size() <= 40))
+        && ((data.status == 'OPEN' && data.closedAt == null)
+            || (data.status == 'CLOSED' && data.exitPrice != null && data.realizedPnl != null && data.rMultiple != null && data.closedAt != null));
+    }
+
+    function isValidCommitment(data, docId) {
+      return data.keys().hasAll([
+          'ownerId', 'commitmentId', 'key', 'title', 'description', 'active', 'threshold', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'commitmentId', 'key', 'title', 'description', 'active', 'threshold', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.commitmentId is string && data.commitmentId == docId && data.commitmentId.size() <= 80
+        && data.commitmentId.matches('^[a-zA-Z0-9_-]+$')
+        && data.key is string && data.key.size() > 0 && data.key.size() <= 64
+        && data.key.matches('^[a-z0-9_]+$')
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 400
+        && data.active is bool
+        && (data.threshold == null || data.threshold is number)
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 40;
     }
 
     match /tradePlans/{planId} {
@@ -135,7 +184,7 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && isValidTradePlan(request.resource.data, planId);
       allow update: if isDocOwner()
-        && areImmutableFieldsUnchanged(['ownerId', 'planId', 'createdAt'])
+        && areImmutableFieldsUnchanged(['ownerId', 'planId', 'mode', 'proofHash', 'clientOrderId', 'envelopeHash', 'gateStatus', 'kleeneStatus', 'createdAt'])
         && isValidTradePlan(request.resource.data, planId);
       allow delete: if isDocOwner();
     }
@@ -144,19 +193,36 @@ service cloud.firestore {
       allow get, list: if isDocOwner();
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
+        && (request.resource.data.planId == ''
+            || (request.resource.data.planId.matches('^[a-zA-Z0-9_-]+$')
+                && exists(/databases/$(database)/documents/tradePlans/$(request.resource.data.planId))
+                && get(/databases/$(database)/documents/tradePlans/$(request.resource.data.planId)).data.ownerId == request.auth.uid))
         && isValidPaperTrade(request.resource.data, tradeId);
       allow update: if isDocOwner()
+        && resource.data.status == 'OPEN'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'exitPrice', 'realizedPnl', 'rMultiple', 'status',
           'processQuadrant', 'mistakeTags', 'closedAt'
         ])
         && areImmutableFieldsUnchanged([
-          'ownerId', 'tradeId', 'planId', 'symbol', 'occSymbol',
+          'ownerId', 'tradeId', 'planId', 'mode', 'brokerVenue',
+          'clientOrderId', 'envelopeHash', 'symbol', 'occSymbol',
           'assetType', 'strategy', 'side', 'quantity', 'entryPrice',
           'plannedRiskDollars', 'fillSource', 'gateStatus',
           'overridden', 'overrideReason', 'openedAt'
         ])
         && isValidPaperTrade(request.resource.data, tradeId);
+      allow delete: if isDocOwner();
+    }
+
+    match /commitments/{commitmentId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidCommitment(request.resource.data, commitmentId);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'commitmentId', 'key'])
+        && isValidCommitment(request.resource.data, commitmentId);
       allow delete: if isDocOwner();
     }
 
