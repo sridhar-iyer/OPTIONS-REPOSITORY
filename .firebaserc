@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "composite-ceiling-rdrm3",
+    "production": "composite-ceiling-rdrm3"
+  }
+}

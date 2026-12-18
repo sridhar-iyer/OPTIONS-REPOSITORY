@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neev Trade Lab — Pre-Trade Logic Gate &amp; Post-Trade Socratic Coach</title>
+  <style>
+    :root {
+      --bg: #0b1019;
+      --panel: #131b2b;
+      --panel-2: #192338;
+      --border: #273552;
+      --text: #e8eef8;
+      --muted: #93a4c3;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--sans); background: var(--bg); color: var(--text); line-height: 1.45; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 14px 22px; background: #0f1624; border-bottom: 1px solid var(--border);
+    }
+    .brand h1 { font-size: 18px; margin: 0; letter-spacing: 0.2px; }
+    .brand span.sub { font-size: 12px; color: var(--muted); display: block; }
+    .status-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      font-size: 12px; padding: 5px 10px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      color: var(--muted); font-family: var(--mono);
+    }
+    .pill.ok { border-color: rgba(34,197,94,0.45); color: #86efac; }
+    .pill.warn { border-color: rgba(245,158,11,0.5); color: #fcd34d; }
+    .auth-notice {
+      display: none; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 22px; background: rgba(245,158,11,0.14);
+      border-bottom: 1px solid rgba(245,158,11,0.45); font-size: 13px; color: #fde68a;
+    }
+    nav.tabs {
+      display: flex; gap: 6px; padding: 10px 22px 0;
+      background: #0f1624; border-bottom: 1px solid var(--border);
+    }
+    nav.tabs button {
+      background: transparent; border: 1px solid transparent; border-bottom: none;
+      color: var(--muted); padding: 10px 16px; border-radius: 8px 8px 0 0;
+      cursor: pointer; font-weight: 600; font-size: 13px;
+    }
+    nav.tabs button.active { background: var(--bg); color: var(--accent); border-color: var(--border); }
+    main { max-width: 1280px; margin: 0 auto; padding: 20px; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .grid-2 { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; }
+    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 15px; color: #f8fafc; display: flex; justify-content: space-between; align-items: center; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .btn {
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+      padding: 8px 13px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+      text-decoration: none;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn.good { background: #15803d; border-color: #22c55e; color: #fff; }
+    .btn.danger { background: #991b1b; border-color: #ef4444; color: #fff; }
+    .btn.sm { padding: 5px 10px; font-size: 12px; }
+    .form-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    @media (max-width: 640px) { .form-grid { grid-template-columns: 1fr 1fr; } }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    label.field input, label.field select, textarea {
+      background: #0d1422; border: 1px solid var(--border); color: var(--text);
+      border-radius: 6px; padding: 8px 9px; font-size: 13px; font-family: var(--mono);
+    }
+    textarea { width: 100%; font-family: var(--sans); resize: vertical; }
+    .factor-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .chip {
+      font-size: 12px; padding: 6px 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: #0e1525; color: var(--muted);
+      cursor: pointer; user-select: none;
+    }
+    .chip.pro.on { background: rgba(34,197,94,0.16); border-color: var(--green); color: #86efac; }
+    .chip.con.on { background: rgba(239,68,68,0.18); border-color: var(--red); color: #fca5a5; }
+    .verdict-banner {
+      padding: 14px 16px; border-radius: 10px; border: 1px solid var(--border);
+      margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .verdict-banner.ALIGNED { background: rgba(34,197,94,0.12); border-color: var(--green); }
+    .verdict-banner.CAUTION { background: rgba(245,158,11,0.14); border-color: var(--amber); }
+    .verdict-banner.BLOCKED { background: rgba(239,68,68,0.15); border-color: var(--red); }
+    .verdict-title { font-size: 17px; font-weight: 800; letter-spacing: 0.4px; }
+    .metrics-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+    .metric-box { background: #0e1626; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .metric-box .k { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .metric-box .v { font-size: 16px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+    .callout { background: #10192b; border-left: 3px solid var(--purple); padding: 10px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 10px; }
+    .callout.warn { border-left-color: var(--amber); }
+    .callout.bad { border-left-color: var(--red); }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; font-family: var(--mono); }
+    .badge.ALIGNED, .badge.DISCIPLINED_WIN { background: rgba(34,197,94,0.18); color: #86efac; }
+    .badge.OVERRIDDEN, .badge.PREVENTABLE_LOSS, .badge.BLOCKED { background: rgba(239,68,68,0.2); color: #fca5a5; }
+    .badge.LUCKY_BAD_HABIT, .badge.CAUTION { background: rgba(245,158,11,0.22); color: #fcd34d; }
+    .badge.GOOD_PROCESS_LOSS { background: rgba(56,189,248,0.2); color: #7dd3fc; }
+    .matrix-2x2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .quad { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: #0e1626; }
+    .quad .num { font-size: 26px; font-weight: 800; font-family: var(--mono); }
+    .quad .lbl { font-size: 12px; color: var(--muted); }
+    .toast { position: fixed; bottom: 18px; right: 18px; background: #1e293b; border: 1px solid var(--accent); color: var(--text); padding: 10px 16px; border-radius: 8px; display: none; z-index: 999; font-size: 13px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .mono { font-family: var(--mono); }
+  </style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Neev Trade Lab <span style="color:var(--accent);font-weight:400;">| Paper-Trading Understanding App</span></h1>
+    <span class="sub">Equities &amp; Options · Pre-Trade Logic Gate · Paper Blotter &amp; Broker CSV Import · Post-Trade Socratic Autopsy</span>
+  </div>
+  <div class="status-pills">
+    <span id="pillSafety" class="pill ok">PAPER-ONLY LOCKED</span>
+    <span id="pillAuth" class="pill warn">Guest Preview (Sign in to Save)</span>
+    <button id="btnSignIn" class="btn sm primary">Sign in with Google</button>
+    <button id="btnSignOut" class="btn sm" style="display:none;">Sign Out</button>
+  </div>
+</header>
+
+<div id="authNoticeBanner" class="auth-notice" role="alert"></div>
+
+<nav class="tabs">
+  <button class="active" data-tab="gateTab">1. Pre-Trade Logic Gate</button>
+  <button data-tab="blotterTab">2. Paper Blotter &amp; Broker Import</button>
+  <button data-tab="autopsyTab">3. Post-Trade Autopsy &amp; ROI Scoreboard</button>
+</nav>
+
+<main>
+  <section id="gateTab" class="tab-pane active">
+    <div class="presets">
+      <span class="muted" style="align-self:center;">Quick Presets:</span>
+      <button class="btn sm" data-preset="equity_clean">Clean Equity Swing (AAPL)</button>
+      <button class="btn sm" data-preset="call_iv_trap">Pre-Earnings Call IV Trap (NVDA)</button>
+      <button class="btn sm" data-preset="credit_spread">SPY Put Credit Spread</button>
+      <button class="btn sm" data-preset="iron_condor">QQQ Iron Condor</button>
+      <button class="btn sm" data-preset="missing_stop">Missing Stop (Kleene K3 Block)</button>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Trade Plan Inputs <span class="muted">Equities &amp; Options</span></h2>
+        <div class="form-grid">
+          <label class="field">Symbol <input id="f_symbol" value="AAPL" maxlength="16" /></label>
+          <label class="field">Strategy
+            <select id="f_strategy">
+              <option value="long_stock">Long Stock (Equity)</option>
+              <option value="short_stock">Short Stock (Equity)</option>
+              <option value="long_call">Long Call (Option)</option>
+              <option value="long_put">Long Put (Option)</option>
+              <option value="vertical_debit_spread">Vertical Debit Spread</option>
+              <option value="vertical_credit_spread">Vertical Credit Spread</option>
+              <option value="covered_call">Covered Call</option>
+              <option value="iron_condor">Iron Condor</option>
+            </select>
+          </label>
+          <label class="field">Account Equity ($) <input id="f_equity" type="number" value="50000" step="100" /></label>
+          <label class="field">Max Risk % (0.02 = 2%) <input id="f_risk_pct" type="number" value="0.02" step="0.005" /></label>
+          <label class="field eq-field cc-field">Entry Price ($) <input id="f_entry" type="number" value="195" step="0.1" /></label>
+          <label class="field eq-field cc-field">Stop / Invalidation ($) <input id="f_stop" type="number" value="189" step="0.1" /></label>
+          <label class="field eq-field">Target Price ($) <input id="f_target" type="number" value="210" step="0.1" /></label>
+          <label class="field eq-field cc-field">Shares (optional) <input id="f_shares" type="number" placeholder="auto" /></label>
+
+          <label class="field opt-field" style="display:none;">Contracts <input id="f_contracts" type="number" value="2" /></label>
+          <label class="field opt-field" style="display:none;">Option Right
+            <select id="f_opt_type">
+              <option value="call">Call (C)</option>
+              <option value="put">Put (P)</option>
+            </select>
+          </label>
+          <label class="field opt-field" style="display:none;">Strike ($) <input id="f_strike" type="number" value="140" step="0.5" /></label>
+          <label class="field opt-field" style="display:none;">Premium / Net Credit-Debit ($) <input id="f_premium" type="number" value="3.50" step="0.05" /></label>
+          <label class="field opt-field spread-field" style="display:none;">Spread Width ($) <input id="f_width" type="number" value="5" step="0.5" /></label>
+          <label class="field opt-field" style="display:none;">DTE (Days to Expiry) <input id="f_dte" type="number" value="30" /></label>
+          <label class="field opt-field" style="display:none;">Expiration (YYYY-MM-DD) <input id="f_exp" value="2027-01-15" /></label>
+          <label class="field">Bid ($) <input id="f_bid" type="number" step="0.01" placeholder="optional" /></label>
+          <label class="field">Ask ($) <input id="f_ask" type="number" step="0.01" placeholder="optional" /></label>
+        </div>
+
+        <div style="margin-top:12px;">
+          <label class="field">Written Pre-Trade Thesis &amp; Invalidation Reason
+            <textarea id="f_thesis" rows="2" maxlength="1000">Breakout above 50-day consolidation on rising volume; invalidated if daily close breaks below 189 support.</textarea>
+          </label>
+        </div>
+
+        <div style="margin-top:12px;">
+          <div class="muted">Qualitative Risk &amp; Event Factors (click to toggle):</div>
+          <div class="factor-chips" id="factorChips">
+            <span class="chip pro on" data-key="limit_collar_or_settled_cash">+ Limit Collar / Settled Cash</span>
+            <span class="chip con" data-key="uncollared_illiquid_market_order">- Uncollared Illiquid Market Order</span>
+            <span class="chip con" data-key="margin_pdt_breach_under_25k">- PDT Breach (&lt; $25k Margin)</span>
+            <span class="chip pro on" data-key="defined_risk_spread_or_cap">+ Defined Risk Cap</span>
+            <span class="chip pro on" data-key="tight_liquid_option_chain">+ Tight Liquid Option Chain</span>
+            <span class="chip pro on" data-key="sufficient_dte_exit_buffer">+ Sufficient DTE Exit Buffer</span>
+            <span class="chip con" data-key="pre_event_iv_crush_exposure">- Pre-Event IV Crush (Earnings/FOMC)</span>
+            <span class="chip con" data-key="wide_illiquid_option_spread">- Wide Illiquid Option Spread</span>
+            <span class="chip con" data-key="short_dte_pin_assignment_hazard">- Short-DTE Pin/Assignment Risk</span>
+          </div>
+        </div>
+
+        <div style="margin-top:14px;">
+          <button class="btn primary" id="btnEvaluateGate">Run Pre-Trade Logic Gate</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Verification Verdict <span id="verdictProofHash" class="muted mono"></span></h2>
+        <div id="verdictContainer">
+          <div class="muted">Evaluate a trade plan to inspect Kleene K3 completeness, exact payoff math, active defeaters, and Steel-Man counter-thesis.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="blotterTab" class="tab-pane">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Broker Paper CSV Importer</h2>
+        <div class="presets">
+          <span class="muted" style="align-self:center;">1-Click Sample Imports:</span>
+          <button class="btn sm" data-sample-csv="sample_thinkorswim.csv">ThinkOrSwim / Schwab</button>
+          <button class="btn sm" data-sample-csv="sample_ibkr.csv">Interactive Brokers (IBKR)</button>
+          <button class="btn sm" data-sample-csv="sample_tastytrade.csv">Tastytrade</button>
+        </div>
+        <textarea id="csvPasteArea" rows="4" placeholder="Paste ThinkOrSwim, IBKR, Tastytrade, Robinhood, or Generic CSV here..."></textarea>
+        <div style="margin-top:8px; display:flex; gap:10px; align-items:center;">
+          <button class="btn primary sm" id="btnImportCsv">Import CSV into Paper Ledger</button>
+          <span class="muted">Unplanned broker fills are auto-flagged as OVERRIDDEN for audit.</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Alpaca Paper Trading Connector</h2>
+        <div id="alpacaInfoBox" class="muted" style="margin-bottom:10px;">Checking paper-trading connector...</div>
+        <p class="muted">
+          Safety lock enforced: live brokerage hosts are permanently rejected so paper tests can never touch real funds.
+        </p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Personal Paper Trade Blotter (Open &amp; Closed)</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Strategy</th>
+              <th>Source</th>
+              <th>Gate</th>
+              <th>Qty</th>
+              <th>Entry</th>
+              <th>Exit</th>
+              <th>P&amp;L ($)</th>
+              <th>R</th>
+              <th>Quadrant</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="blotterBody">
+            <tr><td colspan="11" class="muted">Sign in with Google to view and save your personal paper trade blotter.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="autopsyTab" class="tab-pane">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Aligned vs. Overridden ROI Scoreboard <span class="muted">Empirical Hypothesis Test</span></h2>
+        <div class="metrics-grid" id="roiScoreboardGrid"></div>
+        <h2 style="margin-top:14px;">2×2 Process vs. Outcome Matrix</h2>
+        <div class="matrix-2x2" id="matrix2x2"></div>
+      </div>
+
+      <div class="card">
+        <h2>Repeat Mistake Radar <span class="muted">Trade Memory</span></h2>
+        <div id="repeatRadarBox" class="muted">Close &amp; audit trades to populate recurring mistake tracking.</div>
+
+        <h2 style="margin-top:18px;">Post-Trade Socratic Autopsy &amp; Debrief</h2>
+        <div id="autopsyDetailBox" class="muted">Select a closed trade from the Paper Blotter (click <b>Autopsy</b>) to inspect Toulmin Warrants, Socratic Elenchus questions, and run a Socratic Debrief.</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+<script type="module" src="/app.bundle.js"></script>
+</body>
+</html>

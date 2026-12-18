@@ -1,0 +1,5 @@
+Asset Category,Symbol,Date/Time,Quantity,T. Price,Proceeds,Code
+Stocks,AAPL,2026-12-08 10:15:00,50,195.00,-9750.00,O
+Stocks,AAPL,2026-12-11 15:30:00,-50,203.40,10170.00,C
+Equity and Index Options,SPY270115P00580000,2026-12-09 11:00:00,1,6.20,-620.00,O
+Equity and Index Options,SPY270115P00580000,2026-12-12 13:45:00,-1,4.10,410.00,C

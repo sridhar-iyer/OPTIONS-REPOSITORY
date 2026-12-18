@@ -1,0 +1,3 @@
+Date,Type,Action,Symbol,Instrument Type,Value,Quantity,Average Price
+2026-12-09T14:22:00Z,Trade,BUY_TO_OPEN,QQQ270115C00520000,Equity Option,-510.00,1,5.10
+2026-12-14T15:10:00Z,Trade,SELL_TO_CLOSE,QQQ270115C00520000,Equity Option,685.00,1,6.85

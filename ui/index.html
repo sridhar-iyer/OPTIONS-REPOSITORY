@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neev Trade Lab — Pre-Trade Logic Gate & Post-Trade Socratic Coach</title>
+  <style>
+    :root {
+      --bg: #0b1019;
+      --panel: #131b2b;
+      --panel-2: #192338;
+      --border: #273552;
+      --text: #e8eef8;
+      --muted: #93a4c3;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 22px;
+      background: #0f1624;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 { font-size: 18px; margin: 0; letter-spacing: 0.2px; }
+    .brand span.sub { font-size: 12px; color: var(--muted); display: block; }
+    .status-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+    .pill.ok { border-color: rgba(34,197,94,0.45); color: #86efac; }
+    .pill.warn { border-color: rgba(245,158,11,0.5); color: #fcd34d; }
+    .pill.bad { border-color: rgba(239,68,68,0.5); color: #fca5a5; }
+    nav.tabs {
+      display: flex;
+      gap: 6px;
+      padding: 10px 22px 0;
+      background: #0f1624;
+      border-bottom: 1px solid var(--border);
+    }
+    nav.tabs button {
+      background: transparent;
+      border: 1px solid transparent;
+      border-bottom: none;
+      color: var(--muted);
+      padding: 10px 16px;
+      border-radius: 8px 8px 0 0;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    nav.tabs button.active {
+      background: var(--bg);
+      color: var(--accent);
+      border-color: var(--border);
+    }
+    main { max-width: 1280px; margin: 0 auto; padding: 20px; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .grid-2 { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; }
+    @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 15px; color: #f8fafc; display: flex; justify-content: space-between; align-items: center; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .btn {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    .btn.good { background: #15803d; border-color: #22c55e; color: #fff; }
+    .btn.danger { background: #991b1b; border-color: #ef4444; color: #fff; }
+    .btn.sm { padding: 5px 10px; font-size: 12px; }
+    .form-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    @media (max-width: 640px) { .form-grid { grid-template-columns: 1fr 1fr; } }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    label.field input, label.field select, textarea {
+      background: #0d1422;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 8px 9px;
+      font-size: 13px;
+      font-family: var(--mono);
+    }
+    textarea { width: 100%; font-family: var(--sans); resize: vertical; }
+    .factor-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .chip {
+      font-size: 12px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0e1525;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .chip.pro.on { background: rgba(34,197,94,0.16); border-color: var(--green); color: #86efac; }
+    .chip.con.on { background: rgba(239,68,68,0.18); border-color: var(--red); color: #fca5a5; }
+    .verdict-banner {
+      padding: 14px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .verdict-banner.ALIGNED { background: rgba(34,197,94,0.12); border-color: var(--green); }
+    .verdict-banner.CAUTION { background: rgba(245,158,11,0.14); border-color: var(--amber); }
+    .verdict-banner.BLOCKED { background: rgba(239,68,68,0.15); border-color: var(--red); }
+    .verdict-title { font-size: 17px; font-weight: 800; letter-spacing: 0.4px; }
+    .metrics-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+    .metric-box {
+      background: #0e1626;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .metric-box .k { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .metric-box .v { font-size: 16px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+    .callout {
+      background: #10192b;
+      border-left: 3px solid var(--purple);
+      padding: 10px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      margin-bottom: 10px;
+    }
+    .callout.warn { border-left-color: var(--amber); }
+    .callout.bad { border-left-color: var(--red); }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--mono);
+    }
+    .badge.ALIGNED, .badge.DISCIPLINED_WIN { background: rgba(34,197,94,0.18); color: #86efac; }
+    .badge.OVERRIDDEN, .badge.PREVENTABLE_LOSS, .badge.BLOCKED { background: rgba(239,68,68,0.2); color: #fca5a5; }
+    .badge.LUCKY_BAD_HABIT, .badge.CAUTION { background: rgba(245,158,11,0.22); color: #fcd34d; }
+    .badge.GOOD_PROCESS_LOSS { background: rgba(56,189,248,0.2); color: #7dd3fc; }
+    .matrix-2x2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .quad {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      background: #0e1626;
+    }
+    .quad .num { font-size: 26px; font-weight: 800; font-family: var(--mono); }
+    .quad .lbl { font-size: 12px; color: var(--muted); }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px;
+      background: #1e293b; border: 1px solid var(--accent);
+      color: var(--text); padding: 10px 16px; border-radius: 8px;
+      display: none; z-index: 999; font-size: 13px;
+    }
+    .muted { color: var(--muted); font-size: 12px; }
+    .mono { font-family: var(--mono); }
+  </style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div>
+      <h1>Neev Trade Lab <span style="color:var(--accent);font-weight:400;">| Paper-Trading Understanding App</span></h1>
+      <span class="sub">Equities & Options · Pre-Trade Logic Gate (Kleene K3 + AST + Prakken/Sartor) · 3 Paper Fill Engines · Post-Trade Socratic Autopsy</span>
+    </div>
+  </div>
+  <div class="status-pills">
+    <span id="pillNeev" class="pill">Neev Kernel: checking...</span>
+    <span id="pillAlpaca" class="pill">Alpaca Paper: checking...</span>
+    <span id="pillSafety" class="pill ok">PAPER-ONLY LOCKED</span>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="active" data-tab="gateTab">1. Pre-Trade Logic Gate</button>
+  <button data-tab="blotterTab">2. Paper Blotter & Fill Sync</button>
+  <button data-tab="autopsyTab">3. Post-Trade Autopsy & ROI Scoreboard</button>
+</nav>
+
+<main>
+  <!-- TAB 1: PRE-TRADE LOGIC GATE -->
+  <section id="gateTab" class="tab-pane active">
+    <div class="presets">
+      <span class="muted" style="align-self:center;">Quick Presets:</span>
+      <button class="btn sm" onclick="loadPreset('equity_clean')">Clean Equity Swing (AAPL)</button>
+      <button class="btn sm" onclick="loadPreset('call_iv_trap')">Pre-Earnings Call IV Trap (NVDA)</button>
+      <button class="btn sm" onclick="loadPreset('credit_spread')">SPY Put Credit Spread</button>
+      <button class="btn sm" onclick="loadPreset('iron_condor')">QQQ Iron Condor</button>
+      <button class="btn sm" onclick="loadPreset('missing_stop')">Missing Stop (Kleene K3 Block)</button>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Trade Plan Inputs <span class="muted">Equities & Single/Multi-Leg Options</span></h2>
+        <div class="form-grid">
+          <label class="field">Symbol <input id="f_symbol" value="AAPL" /></label>
+          <label class="field">Strategy
+            <select id="f_strategy" onchange="updateStrategyVisibility()">
+              <option value="long_stock">Long Stock (Equity)</option>
+              <option value="short_stock">Short Stock (Equity)</option>
+              <option value="long_call">Long Call (Option)</option>
+              <option value="long_put">Long Put (Option)</option>
+              <option value="vertical_debit_spread">Vertical Debit Spread</option>
+              <option value="vertical_credit_spread">Vertical Credit Spread</option>
+              <option value="covered_call">Covered Call</option>
+              <option value="iron_condor">Iron Condor</option>
+            </select>
+          </label>
+          <label class="field">Account Equity ($) <input id="f_equity" type="number" value="50000" step="100" /></label>
+          <label class="field">Max Risk % (0.02 = 2%) <input id="f_risk_pct" type="number" value="0.02" step="0.005" /></label>
+          <label class="field eq-field cc-field">Entry Price ($) <input id="f_entry" type="number" value="195" step="0.1" /></label>
+          <label class="field eq-field cc-field">Stop / Invalidation ($) <input id="f_stop" type="number" value="189" step="0.1" /></label>
+          <label class="field eq-field">Target Price ($) <input id="f_target" type="number" value="210" step="0.1" /></label>
+          <label class="field eq-field cc-field">Shares (optional) <input id="f_shares" type="number" placeholder="auto AST" /></label>
+
+          <label class="field opt-field" style="display:none;">Contracts <input id="f_contracts" type="number" value="2" /></label>
+          <label class="field opt-field" style="display:none;">Option Right
+            <select id="f_opt_type">
+              <option value="call">Call (C)</option>
+              <option value="put">Put (P)</option>
+            </select>
+          </label>
+          <label class="field opt-field" style="display:none;">Strike ($) <input id="f_strike" type="number" value="140" step="0.5" /></label>
+          <label class="field opt-field" style="display:none;">Premium / Net Credit-Debit ($) <input id="f_premium" type="number" value="3.50" step="0.05" /></label>
+          <label class="field opt-field spread-field" style="display:none;">Spread Width ($) <input id="f_width" type="number" value="5" step="0.5" /></label>
+          <label class="field opt-field" style="display:none;">DTE (Days to Expiry) <input id="f_dte" type="number" value="30" /></label>
+          <label class="field opt-field" style="display:none;">Expiration (YYYY-MM-DD) <input id="f_exp" value="2027-01-15" /></label>
+          <label class="field">Bid ($) <input id="f_bid" type="number" step="0.01" placeholder="optional" /></label>
+          <label class="field">Ask ($) <input id="f_ask" type="number" step="0.01" placeholder="optional" /></label>
+        </div>
+
+        <div style="margin-top:12px;">
+          <label class="field">Written Pre-Trade Thesis & Invalidation Reason
+            <textarea id="f_thesis" rows="2">Breakout above 50-day consolidation on rising volume; invalidated if daily close breaks below 189 support.</textarea>
+          </label>
+        </div>
+
+        <div style="margin-top:12px;">
+          <div class="muted">Prakken/Sartor Qualitative Risk & Event Factors (click to toggle):</div>
+          <div class="factor-chips" id="factorChips">
+            <span class="chip pro on" data-key="limit_collar_or_settled_cash">+ Limit Collar / Settled Cash</span>
+            <span class="chip con" data-key="uncollared_illiquid_market_order">- Uncollared Illiquid Market Order</span>
+            <span class="chip con" data-key="margin_pdt_breach_under_25k">- PDT Breach (< $25k Margin)</span>
+            <span class="chip pro on opt-chip" data-key="defined_risk_spread_or_cap">+ Defined Risk Cap</span>
+            <span class="chip pro on opt-chip" data-key="tight_liquid_option_chain">+ Tight Liquid Option Chain</span>
+            <span class="chip pro on opt-chip" data-key="sufficient_dte_exit_buffer">+ Sufficient DTE Exit Buffer</span>
+            <span class="chip con opt-chip" data-key="pre_event_iv_crush_exposure">- Pre-Event IV Crush (Earnings/FOMC)</span>
+            <span class="chip con opt-chip" data-key="wide_illiquid_option_spread">- Wide Illiquid Option Spread</span>
+            <span class="chip con opt-chip" data-key="short_dte_pin_assignment_hazard">- Short-DTE Pin/Assignment Risk</span>
+          </div>
+        </div>
+
+        <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn primary" onclick="evaluateGate()">Run Neev Pre-Trade Gate</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Neev Verification Verdict <span id="verdictProofHash" class="muted mono"></span></h2>
+        <div id="verdictContainer">
+          <div class="muted">Click <b>Run Neev Pre-Trade Gate</b> to evaluate AST math, Kleene K3 guards, Prakken/Sartor defeaters, and Steel-Man counter-thesis.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: PAPER BLOTTER & 3 FILL ENGINES -->
+  <section id="blotterTab" class="tab-pane">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Engine 2 — Broker Paper CSV Importer</h2>
+        <div class="presets">
+          <span class="muted" style="align-self:center;">1-Click Sample Imports:</span>
+          <button class="btn sm" onclick="importSampleCsv('sample_thinkorswim.csv')">ThinkOrSwim / Schwab</button>
+          <button class="btn sm" onclick="importSampleCsv('sample_ibkr.csv')">Interactive Brokers (IBKR)</button>
+          <button class="btn sm" onclick="importSampleCsv('sample_tastytrade.csv')">Tastytrade</button>
+        </div>
+        <textarea id="csvPasteArea" rows="4" placeholder="Paste ThinkOrSwim, IBKR, Tastytrade, Robinhood, or Generic CSV here..."></textarea>
+        <div style="margin-top:8px; display:flex; gap:10px; align-items:center;">
+          <button class="btn primary sm" onclick="importPastedCsv()">Import CSV into Paper Ledger</button>
+          <span class="muted">Unplanned broker fills are auto-flagged as OVERRIDDEN for audit.</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Engine 3 — Alpaca Paper Trading API</h2>
+        <div id="alpacaInfoBox" class="muted" style="margin-bottom:10px;">Checking Alpaca Paper connector...</div>
+        <button class="btn primary sm" onclick="syncAlpacaPaper()">Sync Filled Alpaca Paper Orders</button>
+        <p class="muted" style="margin-top:10px;">
+          Safety Invariant: connector is hard-locked to <code>https://paper-api.alpaca.markets</code> and refuses live brokerage URLs.
+          Set <code>APCA_API_KEY_ID</code> &amp; <code>APCA_API_SECRET_KEY</code> to submit and sync real paper orders.
+        </p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Engine 1 — Paper Trade Blotter (Open &amp; Closed) <button class="btn sm" onclick="refreshAll()">Refresh</button></h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Strategy</th>
+              <th>Source</th>
+              <th>Gate</th>
+              <th>Qty</th>
+              <th>Entry</th>
+              <th>Exit</th>
+              <th>P&amp;L ($)</th>
+              <th>R</th>
+              <th>Quadrant</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="blotterBody">
+            <tr><td colspan="11" class="muted">No paper trades logged yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: POST-TRADE AUTOPSY & ROI SCOREBOARD -->
+  <section id="autopsyTab" class="tab-pane">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Aligned vs. Overridden ROI Scoreboard <span class="muted">Empirical Hypothesis Test</span></h2>
+        <div class="metrics-grid" id="roiScoreboardGrid"></div>
+        <h2 style="margin-top:14px;">2×2 Process vs. Outcome Matrix</h2>
+        <div class="matrix-2x2" id="matrix2x2"></div>
+      </div>
+
+      <div class="card">
+        <h2>Repeat Mistake Radar <span class="muted">Semantic Trade Memory</span></h2>
+        <div id="repeatRadarBox" class="muted">Close &amp; audit trades to populate repeat mistake tracking.</div>
+
+        <h2 style="margin-top:18px;">Post-Trade Socratic Autopsy &amp; Neev Debrief</h2>
+        <div id="autopsyDetailBox" class="muted">Select a closed trade from the Paper Blotter (click <b>Autopsy</b>) to inspect Toulmin Warrants, Socratic Elenchus questions, and launch a live Neev Socratic Debrief.</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+
+<script>
+let lastPlan = null;
+let lastVerdict = null;
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => { el.style.display = 'none'; }, 3500);
+}
+
+document.querySelectorAll('nav.tabs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('nav.tabs button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(btn.dataset.tab).classList.add('active');
+    if (btn.dataset.tab !== 'gateTab') refreshAll();
+  });
+});
+
+document.querySelectorAll('#factorChips .chip').forEach(chip => {
+  chip.addEventListener('click', () => chip.classList.toggle('on'));
+});
+
+function updateStrategyVisibility() {
+  const strat = document.getElementById('f_strategy').value;
+  const isEq = strat === 'long_stock' || strat === 'short_stock';
+  const isCC = strat === 'covered_call';
+  const isSpread = ['vertical_debit_spread', 'vertical_credit_spread', 'iron_condor'].includes(strat);
+  document.querySelectorAll('.eq-field').forEach(el => {
+    el.style.display = (isEq || (isCC && el.classList.contains('cc-field'))) ? 'flex' : 'none';
+  });
+  document.querySelectorAll('.opt-field').forEach(el => {
+    el.style.display = (!isEq && (!el.classList.contains('spread-field') || isSpread)) ? 'flex' : 'none';
+  });
+}
+
+function setChip(key, on) {
+  const el = document.querySelector(`#factorChips .chip[data-key="${key}"]`);
+  if (el) el.classList.toggle('on', !!on);
+}
+
+function loadPreset(name) {
+  if (name === 'equity_clean') {
+    document.getElementById('f_symbol').value = 'AAPL';
+    document.getElementById('f_strategy').value = 'long_stock';
+    document.getElementById('f_equity').value = '50000';
+    document.getElementById('f_risk_pct').value = '0.02';
+    document.getElementById('f_entry').value = '195';
+    document.getElementById('f_stop').value = '189';
+    document.getElementById('f_target').value = '210';
+    document.getElementById('f_shares').value = '';
+    document.getElementById('f_thesis').value = 'Breakout above 50-day resistance on volume; stop below 189 pivot.';
+    setChip('limit_collar_or_settled_cash', true);
+    setChip('uncollared_illiquid_market_order', false);
+    setChip('margin_pdt_breach_under_25k', false);
+  } else if (name === 'call_iv_trap') {
+    document.getElementById('f_symbol').value = 'NVDA';
+    document.getElementById('f_strategy').value = 'long_call';
+    document.getElementById('f_opt_type').value = 'call';
+    document.getElementById('f_equity').value = '50000';
+    document.getElementById('f_risk_pct').value = '0.02';
+    document.getElementById('f_contracts').value = '2';
+    document.getElementById('f_strike').value = '140';
+    document.getElementById('f_premium').value = '4.50';
+    document.getElementById('f_dte').value = '4';
+    document.getElementById('f_thesis').value = 'Expecting strong earnings beat tomorrow evening.';
+    setChip('defined_risk_spread_or_cap', true);
+    setChip('sufficient_dte_exit_buffer', false);
+    setChip('pre_event_iv_crush_exposure', true);
+    setChip('wide_illiquid_option_spread', false);
+    setChip('short_dte_pin_assignment_hazard', false);
+  } else if (name === 'credit_spread') {
+    document.getElementById('f_symbol').value = 'SPY';
+    document.getElementById('f_strategy').value = 'vertical_credit_spread';
+    document.getElementById('f_opt_type').value = 'put';
+    document.getElementById('f_equity').value = '50000';
+    document.getElementById('f_risk_pct').value = '0.02';
+    document.getElementById('f_contracts').value = '2';
+    document.getElementById('f_strike').value = '580';
+    document.getElementById('f_width').value = '5';
+    document.getElementById('f_premium').value = '1.50';
+    document.getElementById('f_dte').value = '35';
+    document.getElementById('f_thesis').value = 'Selling 5-wide OTM put credit spread below weekly support with 35 DTE exit buffer.';
+    setChip('defined_risk_spread_or_cap', true);
+    setChip('tight_liquid_option_chain', true);
+    setChip('sufficient_dte_exit_buffer', true);
+    setChip('pre_event_iv_crush_exposure', false);
+    setChip('wide_illiquid_option_spread', false);
+    setChip('short_dte_pin_assignment_hazard', false);
+  } else if (name === 'iron_condor') {
+    document.getElementById('f_symbol').value = 'QQQ';
+    document.getElementById('f_strategy').value = 'iron_condor';
+    document.getElementById('f_opt_type').value = 'put';
+    document.getElementById('f_equity').value = '50000';
+    document.getElementById('f_risk_pct').value = '0.02';
+    document.getElementById('f_contracts').value = '2';
+    document.getElementById('f_width').value = '5';
+    document.getElementById('f_premium').value = '1.80';
+    document.getElementById('f_dte').value = '38';
+    document.getElementById('f_thesis').value = 'Range-bound volatility harvest inside 1-SD corridor with planned close at 14 DTE.';
+    setChip('defined_risk_spread_or_cap', true);
+    setChip('tight_liquid_option_chain', true);
+    setChip('sufficient_dte_exit_buffer', true);
+    setChip('pre_event_iv_crush_exposure', false);
+    setChip('short_dte_pin_assignment_hazard', false);
+  } else if (name === 'missing_stop') {
+    document.getElementById('f_symbol').value = 'TSLA';
+    document.getElementById('f_strategy').value = 'long_stock';
+    document.getElementById('f_entry').value = '250';
+    document.getElementById('f_stop').value = '';
+    document.getElementById('f_target').value = '280';
+    document.getElementById('f_thesis').value = 'Momentum feels strong.';
+  }
+  updateStrategyVisibility();
+  evaluateGate();
+}
+
+function collectPlanPayload() {
+  const factors = {};
+  document.querySelectorAll('#factorChips .chip').forEach(c => {
+    factors[c.dataset.key] = c.classList.contains('on');
+  });
+  return {
+    symbol: document.getElementById('f_symbol').value.trim().toUpperCase(),
+    strategy: document.getElementById('f_strategy').value,
+    option_type: document.getElementById('f_opt_type').value,
+    account_equity: document.getElementById('f_equity').value,
+    max_risk_pct: document.getElementById('f_risk_pct').value,
+    entry_price: document.getElementById('f_entry').value,
+    stop_price: document.getElementById('f_stop').value,
+    target_price: document.getElementById('f_target').value,
+    shares: document.getElementById('f_shares').value,
+    contracts: document.getElementById('f_contracts').value,
+    strike: document.getElementById('f_strike').value,
+    premium: document.getElementById('f_premium').value,
+    width: document.getElementById('f_width').value,
+    dte: document.getElementById('f_dte').value,
+    expiration: document.getElementById('f_exp').value,
+    bid: document.getElementById('f_bid').value,
+    ask: document.getElementById('f_ask').value,
+    thesis: document.getElementById('f_thesis').value,
+    factors
+  };
+}
+
+async function evaluateGate() {
+  const payload = collectPlanPayload();
+  const r = await fetch('/api/gate/evaluate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await r.json();
+  if (data.error) { toast(data.error); return; }
+  lastPlan = data.plan;
+  lastVerdict = data.verdict;
+  renderVerdict(data.plan, data.verdict);
+}
+
+function renderVerdict(plan, v) {
+  document.getElementById('verdictProofHash').textContent = `proof:${v.proof_hash} · ${v.neev_mode}`;
+  const m = v.computed_metrics || {};
+  const metricPairs = [
+    ['Planned Risk', m.planned_risk_dollars != null ? `$${m.planned_risk_dollars}` : '—'],
+    ['Risk % Equity', m.planned_risk_pct != null ? `${(m.planned_risk_pct * 100).toFixed(2)}%` : '—'],
+    ['Reward : Risk', m.reward_to_risk != null ? `${m.reward_to_risk} : 1` : '—'],
+    ['Size (Sh/Ctr)', m.planned_shares != null ? `${m.planned_shares} sh` : (m.contracts != null ? `${m.contracts} ctr` : '—')],
+    ['Breakeven', m.breakeven != null ? `$${m.breakeven}` : (m.lower_breakeven ? `$${m.lower_breakeven} / $${m.upper_breakeven}` : '—')],
+    ['Max Profit', m.max_profit_dollars != null ? (typeof m.max_profit_dollars === 'number' ? `$${m.max_profit_dollars}` : m.max_profit_dollars) : '—']
+  ];
+
+  let actionHtml = '';
+  if (v.gate_status === 'ALIGNED') {
+    actionHtml = `
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;">
+        <button class="btn good" onclick="openPaperTrade(false, 'ledger')">Log ALIGNED Paper Trade (Ledger)</button>
+        <button class="btn" onclick="openPaperTrade(false, 'alpaca_paper')">Submit to Alpaca Paper API</button>
+      </div>`;
+  } else {
+    actionHtml = `
+      <div class="callout bad" style="margin-top:10px;">
+        <b>Gate ${v.gate_status}:</b> ${v.missing_fields.length ? 'Kleene K3 Missing/Invalid: ' + v.missing_fields.join(', ') : ''}
+        ${v.active_defeaters.length ? 'Active Defeaters: ' + v.active_defeaters.join(', ') : ''}
+      </div>
+      <label class="field" style="margin-top:8px;">Explicit Override Reason (required to track Aligned vs. Overridden ROI)
+        <input id="overrideReasonInput" placeholder="e.g. Deliberately testing override hypothesis on paper..." />
+      </label>
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">
+        <button class="btn danger" onclick="openPaperTrade(true, 'ledger')">Override Gate &amp; Log Paper Trade</button>
+      </div>`;
+  }
+
+  document.getElementById('verdictContainer').innerHTML = `
+    <div class="verdict-banner ${v.gate_status}">
+      <div>
+        <div class="verdict-title">${v.gate_status}</div>
+        <div class="muted">Kleene K3: <b>${v.kleene_status}</b> · ${plan.symbol} (${plan.strategy.replaceAll('_', ' ')})</div>
+      </div>
+      <span class="badge ${v.gate_status}">${v.kleene_status}</span>
+    </div>
+    <div class="metrics-grid">
+      ${metricPairs.map(([k, val]) => `<div class="metric-box"><div class="k">${k}</div><div class="v">${val}</div></div>`).join('')}
+    </div>
+    <div class="callout"><b>Steel-Man Counter-Thesis:</b> ${v.steelman_counter}</div>
+    ${v.toulmin_warrant ? `<div class="callout warn"><b>Toulmin Warrant:</b> ${v.toulmin_warrant}<br/><b>Rebuttal:</b> ${v.toulmin_rebuttal}</div>` : ''}
+    ${actionHtml}
+  `;
+}
+
+async function openPaperTrade(overridden, fillSource) {
+  if (!lastPlan) { toast('Run Pre-Trade Gate first'); return; }
+  const reasonEl = document.getElementById('overrideReasonInput');
+  const override_reason = reasonEl ? reasonEl.value.trim() : '';
+  const r = await fetch('/api/trades/open', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan: lastPlan, overridden, override_reason, fill_source: fillSource })
+  });
+  const data = await r.json();
+  if (data.error) { toast(data.error); return; }
+  toast(`Logged ${data.trade.gate_status} paper trade ${data.trade.symbol} (${data.trade.fill_source})`);
+  refreshAll();
+}
+
+async function closeTradePrompt(tradeId, entryPx) {
+  const raw = prompt(`Enter paper exit price (Entry was $${entryPx}):`, String(entryPx));
+  if (raw === null || raw.trim() === '') return;
+  const r = await fetch('/api/trades/close', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trade_id: tradeId, exit_price: parseFloat(raw) })
+  });
+  const data = await r.json();
+  if (data.error) { toast(data.error); return; }
+  toast(`Closed trade → ${data.autopsy.process_quadrant} (P&L: $${data.autopsy.realized_pnl})`);
+  renderAutopsyDetail(data.trade, data.autopsy);
+  refreshAll();
+}
+
+async function inspectAutopsy(tradeId) {
+  const r = await fetch('/api/autopsy/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trade_id: tradeId })
+  });
+  const data = await r.json();
+  if (data.error) { toast(data.error); return; }
+  renderAutopsyDetail(data.trade, data.autopsy);
+  document.querySelector('nav.tabs button[data-tab="autopsyTab"]').click();
+}
+
+function renderAutopsyDetail(trade, a) {
+  document.getElementById('autopsyDetailBox').innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <b>${trade.symbol} · ${trade.strategy.replaceAll('_', ' ')}</b>
+      <span class="badge ${a.process_quadrant}">${a.process_quadrant}</span>
+    </div>
+    <div class="muted mono" style="margin-bottom:8px;">
+      P&amp;L: $${a.realized_pnl} (${a.r_multiple}R) · Gate: ${trade.gate_status} · Discipline: ${a.discipline_verdict}
+    </div>
+    <div class="callout">
+      <b>Socratic Elenchus Cross-Examination:</b>
+      <ul style="margin:6px 0 0 18px; padding:0;">
+        ${(a.socratic_elenchus_questions || []).map(q => `<li>${q}</li>`).join('')}
+      </ul>
+    </div>
+    <div class="callout warn"><b>Toulmin Warrant:</b> ${a.toulmin_warrant}<br/><b>Rebuttal:</b> ${a.toulmin_rebuttal}</div>
+    <button class="btn primary sm" onclick="launchNeevDebrief('${trade.trade_id}')">Ask Neev Socratic Debrief</button>
+    <div id="neevDebriefOutput" style="margin-top:10px;"></div>
+  `;
+}
+
+async function launchNeevDebrief(tradeId) {
+  const box = document.getElementById('neevDebriefOutput');
+  box.innerHTML = '<span class="muted">Calling Neev Understanding Kernel (/api/ask)...</span>';
+  const r = await fetch('/api/autopsy/debrief', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trade_id: tradeId })
+  });
+  const data = await r.json();
+  const beats = data.beats || data.turns || data.dialogue_turns || (data.story && (data.story.beats || data.story.turns)) || [];
+  const title = data.title || 'Neev Socratic Debrief';
+  box.innerHTML = `
+    <div class="callout" style="border-left-color:var(--accent);">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+        <b>${title}</b>
+        <span class="badge ALIGNED">${data._neev_mode || 'http_live'}</span>
+      </div>
+      ${beats.length ? beats.map((t, i) => {
+        const spk = (t.speaker_label || t.actor_label || t.speaker_role || t.role || 'Actor').toUpperCase();
+        const txt = t.text || t.spoken_text || t.caption || t.line || '';
+        return `<div style="margin-top:7px; padding-top:6px; border-top:1px solid rgba(39,53,82,0.5);">
+          <span class="mono" style="color:var(--accent); font-size:11px;">[Beat ${i + 1} · ${spk}]</span>
+          <div style="margin-top:2px;">${txt}</div>
+        </div>`;
+      }).join('')
+        : `<div class="muted">No dialogue beats returned for this query.</div>`}
+    </div>`;
+}
+
+async function importSampleCsv(sampleName) {
+  const r = await fetch('/api/import/csv', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sample_name: sampleName })
+  });
+  const data = await r.json();
+  if (data.error) { toast(data.error); return; }
+  toast(`Imported ${data.imported_trades_count} trade(s) from ${data.detected_broker} CSV`);
+  refreshAll();
+}
+
+async function importPastedCsv() {
+  const csv_text = document.getElementById('csvPasteArea').value;
+  const r = await fetch('/api/import/csv', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ csv_text })
+  });
+  const data = await r.json();
+  if (data.error) { toast(data.error); return; }
+  toast(`Imported ${data.imported_trades_count} trade(s) (${data.detected_broker})`);
+  refreshAll();
+}
+
+async function syncAlpacaPaper() {
+  const r = await fetch('/api/alpaca/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const data = await r.json();
+  if (data.error) { toast(data.error); return; }
+  toast(`Synced ${data.synced_count} Alpaca Paper order(s)`);
+  refreshAll();
+}
+
+async function refreshAll() {
+  const [stRes, trRes] = await Promise.all([fetch('/api/status'), fetch('/api/trades')]);
+  const st = await stRes.json();
+  const tr = await trRes.json();
+
+  const nk = st.neev_kernel || {};
+  const pNeev = document.getElementById('pillNeev');
+  pNeev.textContent = nk.reachable ? 'Neev Kernel: HTTP LIVE' : 'Neev Kernel: OFFLINE PARITY';
+  pNeev.className = 'pill ' + (nk.reachable ? 'ok' : 'warn');
+
+  const ap = st.alpaca_paper || {};
+  const pAlp = document.getElementById('pillAlpaca');
+  pAlp.textContent = ap.configured ? 'Alpaca Paper: READY' : 'Alpaca Paper: KEYS NOT SET';
+  pAlp.className = 'pill ' + (ap.configured ? 'ok' : 'warn');
+  document.getElementById('alpacaInfoBox').textContent =
+    `Endpoint: ${ap.base_url} · Status: ${ap.mode}`;
+
+  // Blotter
+  const trades = tr.trades || [];
+  const tbody = document.getElementById('blotterBody');
+  if (!trades.length) {
+    tbody.innerHTML = '<tr><td colspan="11" class="muted">No paper trades logged yet. Evaluate a trade in Tab 1 or import a sample broker CSV.</td></tr>';
+  } else {
+    tbody.innerHTML = trades.map(t => `
+      <tr>
+        <td class="mono"><b>${t.symbol}</b>${t.occ_symbol ? `<div class="muted" style="font-size:10px;">${t.occ_symbol}</div>` : ''}</td>
+        <td>${t.strategy.replaceAll('_', ' ')}</td>
+        <td class="mono">${t.fill_source}</td>
+        <td><span class="badge ${t.gate_status}">${t.gate_status}</span></td>
+        <td class="mono">${t.quantity}</td>
+        <td class="mono">$${t.entry_price}</td>
+        <td class="mono">${t.exit_price != null ? '$' + t.exit_price : '—'}</td>
+        <td class="mono" style="color:${(t.realized_pnl||0) >= 0 ? '#86efac' : '#fca5a5'}">${t.realized_pnl != null ? '$' + t.realized_pnl : 'OPEN'}</td>
+        <td class="mono">${t.r_multiple != null ? t.r_multiple + 'R' : '—'}</td>
+        <td>${t.process_quadrant ? `<span class="badge ${t.process_quadrant}">${t.process_quadrant}</span>` : '—'}</td>
+        <td>
+          ${t.status === 'OPEN'
+            ? `<button class="btn sm primary" onclick="closeTradePrompt('${t.trade_id}', ${t.entry_price})">Close</button>`
+            : `<button class="btn sm" onclick="inspectAutopsy('${t.trade_id}')">Autopsy</button>`}
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  // Scoreboard
+  const sb = st.scoreboard_summary || {};
+  const al = sb.aligned_bucket || {};
+  const ov = sb.overridden_bucket || {};
+  document.getElementById('roiScoreboardGrid').innerHTML = `
+    <div class="metric-box"><div class="k">ALIGNED Net P&amp;L (${al.count||0})</div><div class="v" style="color:#86efac;">$${al.net_pnl||0}</div><div class="muted">Win ${al.win_rate||0}% · E[R]=${al.expectancy_r||0}</div></div>
+    <div class="metric-box"><div class="k">OVERRIDDEN Net P&amp;L (${ov.count||0})</div><div class="v" style="color:#fca5a5;">$${ov.net_pnl||0}</div><div class="muted">Win ${ov.win_rate||0}% · E[R]=${ov.expectancy_r||0}</div></div>
+    <div class="metric-box"><div class="k">Preventable Loss $</div><div class="v" style="color:#fcd34d;">$${sb.preventable_loss_dollars||0}</div><div class="muted">Closed: ${sb.closed_count||0} · Open: ${sb.open_count||0}</div></div>
+  `;
+
+  const pm = sb.process_matrix || {};
+  document.getElementById('matrix2x2').innerHTML = `
+    <div class="quad"><div class="num" style="color:#86efac;">${pm.DISCIPLINED_WIN||0}</div><div class="lbl"><b>DISCIPLINED WIN</b> (Good Process + Profit)</div></div>
+    <div class="quad"><div class="num" style="color:#7dd3fc;">${pm.GOOD_PROCESS_LOSS||0}</div><div class="lbl"><b>GOOD PROCESS LOSS</b> (Valid Stop Honored)</div></div>
+    <div class="quad"><div class="num" style="color:#fcd34d;">${pm.LUCKY_BAD_HABIT||0}</div><div class="lbl"><b>LUCKY BAD HABIT</b> (Rule Breach + Profit ⚠️)</div></div>
+    <div class="quad"><div class="num" style="color:#fca5a5;">${pm.PREVENTABLE_LOSS||0}</div><div class="lbl"><b>PREVENTABLE LOSS</b> (Overrode Gate + Loss)</div></div>
+  `;
+
+  const radar = sb.repeat_mistake_radar || [];
+  document.getElementById('repeatRadarBox').innerHTML = radar.length
+    ? radar.map(x => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);"><span class="mono">${x.tag}</span><span class="mono">${x.count}× · $${x.net_pnl}</span></div>`).join('')
+    : '<span class="muted">No mistake patterns logged yet.</span>';
+}
+
+updateStrategyVisibility();
+refreshAll();
+</script>
+</body>
+</html>

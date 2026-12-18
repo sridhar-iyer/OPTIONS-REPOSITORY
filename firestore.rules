@@ -1,0 +1,167 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection tradePlans (ID: planId) ->
+//     ownerId: string (required, immutable, <= 128), planId: string (required, immutable, <= 64, matches doc ID),
+//     symbol: string (required, <= 16), strategy: string (required, enum), assetType: string (required, 'equity'|'option'),
+//     accountEquity: number (required, >= 0), maxRiskPct: number (required, >= 0, <= 1),
+//     gateStatus: string (required, 'ALIGNED'|'CAUTION'|'BLOCKED'), kleeneStatus: string (required, 'VERIFIED'|'INSUFFICIENT_FACTS'),
+//     proofHash: string (required, <= 64), thesis: string (required, <= 1000), createdAt: string (required, immutable, <= 40)
+//   Collection paperTrades (ID: tradeId) ->
+//     ownerId: string (required, immutable, <= 128), tradeId: string (required, immutable, <= 64, matches doc ID),
+//     planId: string (required, immutable, <= 64), symbol: string (required, immutable, <= 16),
+//     occSymbol: string (required, immutable, <= 32), assetType: string (required, immutable, 'equity'|'option'),
+//     strategy: string (required, immutable, enum), side: string (required, immutable, 'buy'|'sell'),
+//     quantity: number (required, immutable, > 0), entryPrice: number (required, immutable, >= 0),
+//     exitPrice: number|null (optional/nullable, >= 0), plannedRiskDollars: number (required, immutable, > 0),
+//     fillSource: string (required, immutable, 'ledger'|'csv'|'alpaca_paper'),
+//     gateStatus: string (required, immutable, 'ALIGNED'|'CAUTION'|'BLOCKED'|'OVERRIDDEN'),
+//     overridden: bool (required, immutable), overrideReason: string (required, immutable, <= 500),
+//     status: string (required, 'OPEN'|'CLOSED'), realizedPnl: number|null, rMultiple: number|null,
+//     processQuadrant: string (required, <= 32, enum or ''), mistakeTags: list (required, <= 12),
+//     openedAt: string (required, immutable, <= 40), closedAt: string|null (<= 40)
+//
+// Access Matrix:
+//   Collection tradePlans ->
+//     get, list: owner only (resource.data.ownerId == request.auth.uid)
+//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid && planId == docId)
+//     update: owner only; ownerId, planId, createdAt immutable; validated by isValidTradePlan
+//     delete: owner only
+//   Collection paperTrades ->
+//     get, list: owner only (resource.data.ownerId == request.auth.uid)
+//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid && tradeId == docId)
+//     update: owner only; mutable fields restricted to ['exitPrice','realizedPnl','rMultiple','status','processQuadrant','mistakeTags','closedAt']; validated by isValidPaperTrade
+//     delete: owner only
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidStrategy(s) {
+      return s in [
+        'long_stock',
+        'short_stock',
+        'long_call',
+        'long_put',
+        'vertical_debit_spread',
+        'vertical_credit_spread',
+        'covered_call',
+        'iron_condor'
+      ];
+    }
+
+    function isValidTradePlan(data, docId) {
+      return data.keys().hasAll([
+          'ownerId', 'planId', 'symbol', 'strategy', 'assetType',
+          'accountEquity', 'maxRiskPct', 'gateStatus', 'kleeneStatus',
+          'proofHash', 'thesis', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'planId', 'symbol', 'strategy', 'assetType',
+          'accountEquity', 'maxRiskPct', 'gateStatus', 'kleeneStatus',
+          'proofHash', 'thesis', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.planId is string && data.planId == docId && data.planId.size() <= 64
+        && data.planId.matches('^[a-zA-Z0-9_-]+$')
+        && data.symbol is string && data.symbol.size() > 0 && data.symbol.size() <= 16
+        && data.symbol.matches('^[A-Z0-9.-]+$')
+        && data.strategy is string && isValidStrategy(data.strategy)
+        && data.assetType in ['equity', 'option']
+        && data.accountEquity is number && data.accountEquity >= 0
+        && data.maxRiskPct is number && data.maxRiskPct >= 0 && data.maxRiskPct <= 1
+        && data.gateStatus in ['ALIGNED', 'CAUTION', 'BLOCKED']
+        && data.kleeneStatus in ['VERIFIED', 'INSUFFICIENT_FACTS']
+        && data.proofHash is string && data.proofHash.size() > 0 && data.proofHash.size() <= 64
+        && data.thesis is string && data.thesis.size() <= 1000
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 40;
+    }
+
+    function isValidPaperTrade(data, docId) {
+      return data.keys().hasAll([
+          'ownerId', 'tradeId', 'planId', 'symbol', 'occSymbol',
+          'assetType', 'strategy', 'side', 'quantity', 'entryPrice',
+          'exitPrice', 'plannedRiskDollars', 'fillSource', 'gateStatus',
+          'overridden', 'overrideReason', 'status', 'realizedPnl',
+          'rMultiple', 'processQuadrant', 'mistakeTags', 'openedAt', 'closedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'tradeId', 'planId', 'symbol', 'occSymbol',
+          'assetType', 'strategy', 'side', 'quantity', 'entryPrice',
+          'exitPrice', 'plannedRiskDollars', 'fillSource', 'gateStatus',
+          'overridden', 'overrideReason', 'status', 'realizedPnl',
+          'rMultiple', 'processQuadrant', 'mistakeTags', 'openedAt', 'closedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.tradeId is string && data.tradeId == docId && data.tradeId.size() <= 64
+        && data.tradeId.matches('^[a-zA-Z0-9_-]+$')
+        && data.planId is string && data.planId.size() <= 64
+        && data.symbol is string && data.symbol.size() > 0 && data.symbol.size() <= 16
+        && data.symbol.matches('^[A-Z0-9.-]+$')
+        && data.occSymbol is string && data.occSymbol.size() <= 32
+        && data.assetType in ['equity', 'option']
+        && data.strategy is string && isValidStrategy(data.strategy)
+        && data.side in ['buy', 'sell']
+        && data.quantity is number && data.quantity > 0
+        && data.entryPrice is number && data.entryPrice >= 0
+        && (data.exitPrice == null || (data.exitPrice is number && data.exitPrice >= 0))
+        && data.plannedRiskDollars is number && data.plannedRiskDollars > 0
+        && data.fillSource in ['ledger', 'csv', 'alpaca_paper']
+        && data.gateStatus in ['ALIGNED', 'CAUTION', 'BLOCKED', 'OVERRIDDEN']
+        && data.overridden is bool
+        && data.overrideReason is string && data.overrideReason.size() <= 500
+        && data.status in ['OPEN', 'CLOSED']
+        && (data.realizedPnl == null || data.realizedPnl is number)
+        && (data.rMultiple == null || data.rMultiple is number)
+        && data.processQuadrant in ['', 'DISCIPLINED_WIN', 'GOOD_PROCESS_LOSS', 'LUCKY_BAD_HABIT', 'PREVENTABLE_LOSS']
+        && data.mistakeTags is list && data.mistakeTags.size() <= 12
+        && data.openedAt is string && data.openedAt.size() > 0 && data.openedAt.size() <= 40
+        && (data.closedAt == null || (data.closedAt is string && data.closedAt.size() <= 40));
+    }
+
+    match /tradePlans/{planId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidTradePlan(request.resource.data, planId);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'planId', 'createdAt'])
+        && isValidTradePlan(request.resource.data, planId);
+      allow delete: if isDocOwner();
+    }
+
+    match /paperTrades/{tradeId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidPaperTrade(request.resource.data, tradeId);
+      allow update: if isDocOwner()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'exitPrice', 'realizedPnl', 'rMultiple', 'status',
+          'processQuadrant', 'mistakeTags', 'closedAt'
+        ])
+        && areImmutableFieldsUnchanged([
+          'ownerId', 'tradeId', 'planId', 'symbol', 'occSymbol',
+          'assetType', 'strategy', 'side', 'quantity', 'entryPrice',
+          'plannedRiskDollars', 'fillSource', 'gateStatus',
+          'overridden', 'overrideReason', 'openedAt'
+        ])
+        && isValidPaperTrade(request.resource.data, tradeId);
+      allow delete: if isDocOwner();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

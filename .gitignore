@@ -1,0 +1,10 @@
+node_modules/
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.venv/
+data/
+*.db
+.DS_Store
+public/app.bundle.js

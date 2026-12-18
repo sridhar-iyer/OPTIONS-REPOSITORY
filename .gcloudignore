@@ -1,0 +1,16 @@
+.git/
+.gitignore
+.env
+.env.*
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+data/
+*.db
+tests/
+neev_trade_lab/
+ui/
+node_modules/.cache/
+.cache/
