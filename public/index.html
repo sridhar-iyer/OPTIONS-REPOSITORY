@@ -294,6 +294,8 @@
           </div>
           <button type="button" class="chart-toggle on" data-overlay="sma20">SMA 20</button>
           <button type="button" class="chart-toggle on" data-overlay="sma50">SMA 50</button>
+          <button type="button" class="chart-toggle" data-overlay="bb" title="Bollinger Bands (20-SMA ± 2σ)">Bollinger</button>
+          <button type="button" class="chart-toggle" data-overlay="vwap" title="Cumulative Volume-Weighted Average Price">VWAP</button>
           <button type="button" class="chart-toggle on" data-overlay="levels">Plan Levels</button>
           <button type="button" class="chart-toggle on" data-overlay="volume">Volume</button>
           <button type="button" class="btn sm" id="btnSyncEntryToLast" title="Set Entry Price (or Strike) to latest candle close">↻ Sync Entry</button>
@@ -316,6 +318,8 @@
         <span><span class="legend-dot" style="background:#ef4444;"></span>Bearish (Close &lt; Open)</span>
         <span><span class="legend-dot" style="background:#38bdf8;"></span>SMA 20 / Entry</span>
         <span><span class="legend-dot" style="background:#f59e0b;"></span>SMA 50 / Breakeven</span>
+        <span><span class="legend-dot" style="background:#c084fc;"></span>Bollinger (20,2σ)</span>
+        <span><span class="legend-dot" style="background:#2dd4bf;"></span>VWAP</span>
         <span><span class="legend-dot" style="background:#ef4444;border-radius:1px;"></span>Stop-Loss</span>
         <span><span class="legend-dot" style="background:#22c55e;border-radius:1px;"></span>Target</span>
         <span><span class="legend-dot" style="background:#a78bfa;"></span>Option Strike</span>
@@ -626,7 +630,7 @@
   <div class="tutor-header">
     <div>
       <h2 class="tutor-title">🎓 Online Trading Guide</h2>
-      <div id="tutorGraphMeta" class="tutor-sub">5 Packs · 49 Concepts · 18 Formulas · 6 Rules (L3_GOLD TBox)</div>
+      <div id="tutorGraphMeta" class="tutor-sub">9 Packs · 93 Concepts · 30 Formulas · 8 Rules (L3_GOLD TBox)</div>
     </div>
     <span id="tutorStatusPill" class="pill ok" style="font-size:10.5px;padding:3px 7px;">CONNECTING...</span>
   </div>

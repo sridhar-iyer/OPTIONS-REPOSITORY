@@ -1367,10 +1367,15 @@ document.addEventListener('click', (ev) => {
 // Interactive Candlestick Chart Engine (Live OHLCV + SMA + Plan Level Overlay)
 // ---------------------------------------------------------------------------
 let candleRange = '3mo';
-const candleOverlays = { sma20: true, sma50: true, levels: true, volume: true };
+const candleOverlays = { sma20: true, sma50: true, bb: false, vwap: false, levels: true, volume: true };
 let candleData = null;
 let candleSma20 = [];
 let candleSma50 = [];
+let candleBbUpper = [];
+let candleBbLower = [];
+let candleVwap = [];
+let candleAtr14 = [];
+let candleRsi14 = [];
 let candleLayout = null;
 let candleFetchSeq = 0;
 let candleSymbolTimer = null;
@@ -1382,6 +1387,83 @@ function computeSmaSeries(candles, period) {
     sum += candles[i].c;
     if (i >= period) sum -= candles[i - period].c;
     if (i >= period - 1) out[i] = sum / period;
+  }
+  return out;
+}
+
+function computeBollingerSeries(candles, period = 20, mult = 2) {
+  const upper = new Array(candles.length).fill(null);
+  const lower = new Array(candles.length).fill(null);
+  for (let i = period - 1; i < candles.length; i += 1) {
+    let mean = 0;
+    for (let j = i - period + 1; j <= i; j += 1) mean += candles[j].c;
+    mean /= period;
+    let varSum = 0;
+    for (let j = i - period + 1; j <= i; j += 1) {
+      const d = candles[j].c - mean;
+      varSum += d * d;
+    }
+    const sd = Math.sqrt(varSum / period);
+    upper[i] = mean + mult * sd;
+    lower[i] = mean - mult * sd;
+  }
+  return { upper, lower };
+}
+
+function computeVwapSeries(candles) {
+  const out = new Array(candles.length).fill(null);
+  let cumPv = 0;
+  let cumV = 0;
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    const tp = (c.h + c.l + c.c) / 3;
+    const v = Math.max(0, Number(c.v || 0));
+    if (v > 0) {
+      cumPv += tp * v;
+      cumV += v;
+    }
+    if (cumV > 0) out[i] = cumPv / cumV;
+  }
+  return out;
+}
+
+function computeAtrSeries(candles, period = 14) {
+  const out = new Array(candles.length).fill(null);
+  const trs = [];
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    const prevC = i > 0 ? candles[i - 1].c : c.o;
+    const tr = Math.max(c.h - c.l, Math.abs(c.h - prevC), Math.abs(c.l - prevC));
+    trs.push(tr);
+    if (i === period - 1) {
+      out[i] = trs.reduce((a, b) => a + b, 0) / period;
+    } else if (i >= period && out[i - 1] != null) {
+      out[i] = ((out[i - 1] * (period - 1)) + tr) / period;
+    }
+  }
+  return out;
+}
+
+function computeRsiSeries(candles, period = 14) {
+  const out = new Array(candles.length).fill(null);
+  if (candles.length <= period) return out;
+  let avgGain = 0;
+  let avgLoss = 0;
+  for (let i = 1; i <= period; i += 1) {
+    const ch = candles[i].c - candles[i - 1].c;
+    if (ch > 0) avgGain += ch;
+    else avgLoss += Math.abs(ch);
+  }
+  avgGain /= period;
+  avgLoss /= period;
+  out[period] = avgLoss === 0 ? 100 : 100 - (100 / (1 + (avgGain / avgLoss)));
+  for (let i = period + 1; i < candles.length; i += 1) {
+    const ch = candles[i].c - candles[i - 1].c;
+    const g = ch > 0 ? ch : 0;
+    const l = ch < 0 ? Math.abs(ch) : 0;
+    avgGain = ((avgGain * (period - 1)) + g) / period;
+    avgLoss = ((avgLoss * (period - 1)) + l) / period;
+    out[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + (avgGain / avgLoss)));
   }
   return out;
 }
@@ -1429,7 +1511,11 @@ function renderOhlcHud(idx) {
   const col = up ? '#4ade80' : '#f87171';
   const s20 = candleSma20[i];
   const s50 = candleSma50[i];
+  const vw = candleVwap[i];
+  const atr = candleAtr14[i];
+  const rsi = candleRsi14[i];
   const sign = diff >= 0 ? '+' : '';
+  const rsiCol = rsi != null ? (rsi >= 70 ? '#f87171' : (rsi <= 30 ? '#4ade80' : '#e2e8f0')) : '#94a3b8';
   hud.innerHTML = `
     <span style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
       <b>${escHtml(c.date)}</b>
@@ -1440,9 +1526,12 @@ function renderOhlcHud(idx) {
       <span style="color:${col};">${sign}${diff.toFixed(2)} (${sign}${pct.toFixed(2)}%)</span>
       <span>Vol <b>${formatCompactVol(c.v)}</b></span>
     </span>
-    <span style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+    <span style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
       ${s20 != null ? `<span style="color:#38bdf8;">SMA20 $${s20.toFixed(2)}</span>` : ''}
       ${s50 != null ? `<span style="color:#f59e0b;">SMA50 $${s50.toFixed(2)}</span>` : ''}
+      ${candleOverlays.vwap && vw != null ? `<span style="color:#2dd4bf;">VWAP $${vw.toFixed(2)}</span>` : ''}
+      ${atr != null ? `<button type="button" class="explain-btn" style="padding:1px 6px;font-size:10.5px;" data-explain="What is Average True Range (ATR)?">ATR(14) $${atr.toFixed(2)} ?</button>` : ''}
+      ${rsi != null ? `<button type="button" class="explain-btn" style="padding:1px 6px;font-size:10.5px;color:${rsiCol};" data-explain="What is Relative Strength Index (RSI 14)?">RSI(14) ${rsi.toFixed(1)} ?</button>` : ''}
     </span>
   `;
 }
@@ -1485,6 +1574,14 @@ function renderCandlestickChart() {
     if (candleOverlays.sma50 && candleSma50[i] != null) {
       if (candleSma50[i] < minP) minP = candleSma50[i];
       if (candleSma50[i] > maxP) maxP = candleSma50[i];
+    }
+    if (candleOverlays.bb && candleBbUpper[i] != null && candleBbLower[i] != null) {
+      if (candleBbLower[i] < minP) minP = candleBbLower[i];
+      if (candleBbUpper[i] > maxP) maxP = candleBbUpper[i];
+    }
+    if (candleOverlays.vwap && candleVwap[i] != null) {
+      if (candleVwap[i] < minP) minP = candleVwap[i];
+      if (candleVwap[i] > maxP) maxP = candleVwap[i];
     }
   }
 
@@ -1539,6 +1636,23 @@ function renderCandlestickChart() {
     parts.push(`<rect x="${padL}" y="${y1.toFixed(1)}" width="${plotW}" height="${Math.max(1, y2 - y1).toFixed(1)}" fill="rgba(239,68,68,0.07)" />`);
   }
 
+  // Bollinger Bands translucent envelope (drawn behind candles)
+  if (candleOverlays.bb) {
+    const upPts = [];
+    const loPts = [];
+    for (let i = 0; i < n; i += 1) {
+      if (candleBbUpper[i] == null || candleBbLower[i] == null) continue;
+      upPts.push(`${xOf(i).toFixed(1)},${yOf(candleBbUpper[i]).toFixed(1)}`);
+      loPts.push(`${xOf(i).toFixed(1)},${yOf(candleBbLower[i]).toFixed(1)}`);
+    }
+    if (upPts.length > 1) {
+      const poly = [...upPts, ...loPts.slice().reverse()].join(' ');
+      parts.push(`<polygon points="${poly}" fill="rgba(192,132,252,0.08)" />`);
+      parts.push(`<polyline fill="none" stroke="#c084fc" stroke-width="1.25" stroke-dasharray="4,3" opacity="0.88" points="${upPts.join(' ')}" />`);
+      parts.push(`<polyline fill="none" stroke="#c084fc" stroke-width="1.25" stroke-dasharray="4,3" opacity="0.88" points="${loPts.join(' ')}" />`);
+    }
+  }
+
   // Volume pane
   if (volOn && volH > 12) {
     parts.push(`<line x1="${padL}" y1="${volTop - 4}" x2="${W - padR}" y2="${volTop - 4}" stroke="#1e293b" stroke-width="1" />`);
@@ -1569,19 +1683,20 @@ function renderCandlestickChart() {
     parts.push(`<rect x="${(cx - bodyW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${stroke}" rx="0.6" />`);
   }
 
-  // SMA polylines
-  const drawSma = (series, color) => {
+  // SMA & VWAP polylines
+  const drawLine = (series, color, width = 1.6) => {
     const pts = [];
     for (let i = 0; i < n; i += 1) {
       if (series[i] == null) continue;
       pts.push(`${xOf(i).toFixed(1)},${yOf(series[i]).toFixed(1)}`);
     }
     if (pts.length > 1) {
-      parts.push(`<polyline fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" opacity="0.92" points="${pts.join(' ')}" />`);
+      parts.push(`<polyline fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round" opacity="0.92" points="${pts.join(' ')}" />`);
     }
   };
-  if (candleOverlays.sma20) drawSma(candleSma20, '#38bdf8');
-  if (candleOverlays.sma50) drawSma(candleSma50, '#f59e0b');
+  if (candleOverlays.sma20) drawLine(candleSma20, '#38bdf8');
+  if (candleOverlays.sma50) drawLine(candleSma50, '#f59e0b');
+  if (candleOverlays.vwap) drawLine(candleVwap, '#2dd4bf', 1.8);
 
   // Last market price dotted reference line + right pill
   const lastCandle = candles[n - 1];
@@ -1697,6 +1812,12 @@ async function loadCandlestickChart({ symbol, range } = {}) {
     candleData = data;
     candleSma20 = computeSmaSeries(data.candles, 20);
     candleSma50 = computeSmaSeries(data.candles, 50);
+    const bb = computeBollingerSeries(data.candles, 20, 2);
+    candleBbUpper = bb.upper;
+    candleBbLower = bb.lower;
+    candleVwap = computeVwapSeries(data.candles);
+    candleAtr14 = computeAtrSeries(data.candles, 14);
+    candleRsi14 = computeRsiSeries(data.candles, 14);
 
     const exchEl = document.getElementById('chartExchLabel');
     const pxEl = document.getElementById('chartLastPrice');
@@ -2093,6 +2214,24 @@ function analyzeVisibleCandlesSlice(candles, sma20, sma50, startIdx, endIdx) {
   }
   if (candleOverlays.volume) {
     conceptTopics.push({ label: 'Volume Confirmation', query: 'What is Volume Histogram Confirmation and Climax Spikes?' });
+  }
+  const lastAtr = candleAtr14[e];
+  const lastRsi = candleRsi14[e];
+  const lastVw = candleVwap[e];
+  if (lastAtr != null || lastRsi != null) {
+    const partsTxt = [];
+    if (lastAtr != null) partsTxt.push(`ATR(14) $${lastAtr.toFixed(2)}`);
+    if (lastRsi != null) partsTxt.push(`RSI(14) ${lastRsi.toFixed(1)}`);
+    if (candleOverlays.vwap && lastVw != null) partsTxt.push(`VWAP $${lastVw.toFixed(2)}`);
+    aboxFacts.push(`Measurements: ${partsTxt.join(' · ')}`);
+    if (lastAtr != null) conceptTopics.push({ label: `ATR(14) $${lastAtr.toFixed(2)}`, query: 'What is Average True Range (ATR)?' });
+    if (lastRsi != null) conceptTopics.push({ label: `RSI(14) ${lastRsi.toFixed(1)}`, query: 'What is Relative Strength Index (RSI 14)?' });
+  }
+  if (candleOverlays.bb) {
+    conceptTopics.push({ label: 'Bollinger Bands', query: 'What is Bollinger Bands & Bandwidth Squeeze?' });
+  }
+  if (candleOverlays.vwap) {
+    conceptTopics.push({ label: 'VWAP Bands', query: 'What is VWAP Bands & Anchored VWAP (AVWAP)?' });
   }
   if (candleOverlays.levels && readPlanPriceLevels().length) {
     const lvStr = readPlanPriceLevels().map((l) => `${l.label} $${l.price.toFixed(2)}`).join(' · ');
