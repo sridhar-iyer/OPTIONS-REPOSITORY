@@ -421,27 +421,55 @@ function renderVerdict(plan, v) {
       </div>`;
   }
 
+  const completenessLabel = v.kleeneStatus === 'VERIFIED' ? 'COMPLETE' : 'MISSING REQUIRED INFO';
+  const metricExplainQuery = (label) => {
+    const low = String(label || '').toLowerCase();
+    if (low.includes('spread') && low.includes('bps')) return 'What is the formula for Bid-Ask Spread in Basis Points?';
+    if (low.includes('reward') || low.includes('r:r')) return 'What is the formula for Trade Reward-to-Risk Ratio?';
+    if (low.includes('breakeven')) return 'What is the formula for Long Call Expiration Breakeven Price?';
+    if (low.includes('max loss')) return 'What is the formula for Vertical Credit Spread Maximum Dollar Loss?';
+    if (low.includes('share') || low.includes('risk')) return 'What is the formula for Disciplined Position Size?';
+    if (low.includes('yield')) return 'What is the formula for Covered Call Static Premium Yield?';
+    return STRATEGY_EXPLAIN_MAP[plan?.strategy]?.query || 'What is Disciplined Position Sizing?';
+  };
+
   document.getElementById('verdictContainer').innerHTML = `
     <div class="verdict-banner ${v.gateStatus}">
       <div>
         <div class="verdict-title">${v.gateStatus} <span class="badge ${v.mode === 'LIVE' ? 'BLOCKED' : 'ALIGNED'}" style="vertical-align:middle;">${v.mode}</span></div>
-        <div class="muted">Kleene K3: <b>${v.kleeneStatus}</b> · ${plan.symbol} (${plan.strategy.replaceAll('_', ' ')}) · Venue: <span class="mono">${v.brokerVenue}</span></div>
+        <div class="muted">Plan Check: <b>${completenessLabel}</b> · ${plan.symbol} (${plan.strategy.replaceAll('_', ' ')}) · Venue: <span class="mono">${v.brokerVenue}</span></div>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-        <button type="button" class="explain-btn" id="btnExplainVerdict" title="Clarify what this gate verdict & strategy mean">? Explain Screen</button>
-        <span class="badge ${v.gateStatus}">${v.kleeneStatus}</span>
+        <button type="button" class="explain-btn" id="btnExplainVerdict" title="Clarify what this verdict & strategy mean">? Why ${v.gateStatus}</button>
+        <span class="badge ${v.gateStatus}">${completenessLabel}</span>
       </div>
     </div>
     <div class="metrics-grid">
-      ${metricPairs.map(([k, val]) => `<div class="metric-box"><div class="k">${k}</div><div class="v">${val}</div></div>`).join('')}
+      ${metricPairs.map(([k, val]) => `<div class="metric-box"><div class="k" style="display:flex;justify-content:space-between;align-items:center;gap:4px;"><span>${k}</span><button type="button" class="explain-btn" style="padding:0 5px;font-size:10px;" data-explain="${escHtml(metricExplainQuery(k))}">?</button></div><div class="v">${val}</div></div>`).join('')}
     </div>
     <div class="callout" style="border-left-color:var(--accent);">
-      <b>Sealed OrderProofEnvelope:</b> <span class="mono">${env.clientOrderId}</span><br/>
-      <b>Popperian Falsification:</b> ${env.falsificationPredicate}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <b>Exit / Invalidation Rule (When Your Idea Is Wrong):</b>
+        <button type="button" class="explain-btn" data-explain="What is Trade Thesis, Invalidation and Counter-Thesis?">?</button>
+      </div>
+      <div style="margin-top:3px;">${env.falsificationPredicate}</div>
+      <div class="muted mono" style="font-size:11px;margin-top:4px;">Plan ID: ${env.clientOrderId}</div>
     </div>
     ${contraHtml}
-    <div class="callout"><b>Steel-Man Counter-Thesis:</b> ${v.steelmanCounter}</div>
-    <div class="callout warn"><b>Toulmin Warrant:</b> ${v.toulminWarrant}<br/><b>Rebuttal:</b> ${v.toulminRebuttal}</div>
+    <div class="callout">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <b>Strongest Case Against This Trade:</b>
+        <button type="button" class="explain-btn" data-explain="What is a Steel-Man Counter-Thesis?">?</button>
+      </div>
+      <div style="margin-top:3px;">${v.steelmanCounter}</div>
+    </div>
+    <div class="callout warn">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <b>Why This Verdict Applies &amp; What Changes It:</b>
+        <button type="button" class="explain-btn" data-explain="What is Pre-Trade Plan Completeness Check?">?</button>
+      </div>
+      <div style="margin-top:3px;">${v.toulminWarrant}<br/><b>Key Risk to Watch:</b> ${v.toulminRebuttal}</div>
+    </div>
     ${actionHtml}
   `;
 
@@ -659,18 +687,18 @@ function renderAutopsyDetail(trade, a) {
       <span class="badge ${a.processQuadrant}">${a.processQuadrant}</span>
     </div>
     <div class="muted mono" style="margin-bottom:8px;">
-      P&amp;L: $${trade.realizedPnl} (${trade.rMultiple}R) · Gate: ${trade.gateStatus} · Discipline: ${a.disciplineVerdict}
+      P&amp;L: $${trade.realizedPnl} (${trade.rMultiple}R) · Check: ${trade.gateStatus} · Discipline: ${a.disciplineVerdict}
     </div>
     <div class="callout">
-      <b>Socratic Elenchus Cross-Examination:</b>
+      <b>Self-Review Questions:</b>
       <ul style="margin:6px 0 0 18px; padding:0;">
         ${(a.socraticElenchusQuestions || []).map((q) => `<li>${q}</li>`).join('')}
       </ul>
     </div>
-    <div class="callout warn"><b>Toulmin Warrant:</b> ${a.toulminWarrant}<br/><b>Rebuttal:</b> ${a.toulminRebuttal}</div>
+    <div class="callout warn"><b>Why This Rating Applies:</b> ${a.toulminWarrant}<br/><b>Watch-Out:</b> ${a.toulminRebuttal}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-      <button class="btn primary sm" id="btnAskDebrief">Run Socratic Debrief</button>
-      <button type="button" class="explain-btn" id="btnExplainAutopsy">? Ask Online Trading Adapter</button>
+      <button class="btn primary sm" id="btnAskDebrief">Run Coaching Debrief</button>
+      <button type="button" class="explain-btn" id="btnExplainAutopsy">? Ask Online Trading Guide</button>
     </div>
     <div id="neevDebriefOutput" style="margin-top:10px;"></div>
   `;
@@ -682,7 +710,7 @@ function renderAutopsyDetail(trade, a) {
 
 async function launchDebrief(trade) {
   const box = document.getElementById('neevDebriefOutput');
-  box.innerHTML = '<span class="muted">Compiling Socratic Debrief...</span>';
+  box.innerHTML = '<span class="muted">Compiling Coaching Debrief...</span>';
   const r = await fetch('/api/autopsy/debrief', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -692,7 +720,7 @@ async function launchDebrief(trade) {
   const beats = data.beats || [];
   box.innerHTML = `
     <div class="callout" style="border-left-color:var(--accent);">
-      <div style="margin-bottom:6px;"><b>${data.title || 'Socratic Debrief'}</b></div>
+      <div style="margin-bottom:6px;"><b>${data.title || 'Coaching Debrief'}</b></div>
       ${beats.map((b, i) => `
         <div style="margin-top:7px; padding-top:6px; border-top:1px solid rgba(39,53,82,0.5);">
           <span class="mono" style="color:var(--accent); font-size:11px;">[Beat ${i + 1} · ${b.speaker_label}]</span>
@@ -747,11 +775,11 @@ function renderCommitments() {
 function renderBlotter() {
   const tbody = document.getElementById('blotterBody');
   if (!currentUser) {
-    tbody.innerHTML = '<tr><td colspan="12" class="muted">Sign in with Google to view and save your personal PAPER &amp; LIVE blotter.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12" class="muted">Sign in with Google to view and save your personal PAPER &amp; LIVE trade log.</td></tr>';
     return;
   }
   if (!cachedTrades.length) {
-    tbody.innerHTML = '<tr><td colspan="12" class="muted">No trades logged yet. Evaluate a trade in Tab 1 or import a sample broker CSV above.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12" class="muted">No trades logged yet. Check a trade in Tab 1 or import a sample broker CSV above.</td></tr>';
     return;
   }
   tbody.innerHTML = cachedTrades.map((t) => `
@@ -770,7 +798,7 @@ function renderBlotter() {
       <td>
         ${t.status === 'OPEN'
           ? `<button class="btn sm primary" data-close-id="${t.tradeId}">Close</button>`
-          : `<button class="btn sm" data-autopsy-id="${t.tradeId}">Autopsy</button>`}
+          : `<button class="btn sm" data-autopsy-id="${t.tradeId}">Review</button>`}
       </td>
     </tr>
   `).join('');
@@ -789,16 +817,16 @@ async function refreshScoreboard() {
   const al = sb.alignedBucket || {};
   const ov = sb.overriddenBucket || {};
   document.getElementById('roiScoreboardGrid').innerHTML = `
-    <div class="metric-box"><div class="k">ALIGNED Net P&amp;L (${al.count || 0})</div><div class="v" style="color:#86efac;">$${al.netPnl || 0}</div><div class="muted">Win ${al.winRate || 0}% · E[R]=${al.expectancyR || 0}</div></div>
-    <div class="metric-box"><div class="k">OVERRIDDEN Net P&amp;L (${ov.count || 0})</div><div class="v" style="color:#fca5a5;">$${ov.netPnl || 0}</div><div class="muted">Win ${ov.winRate || 0}% · E[R]=${ov.expectancyR || 0}</div></div>
-    <div class="metric-box"><div class="k">Preventable Loss $</div><div class="v" style="color:#fcd34d;">$${sb.preventableLossDollars || 0}</div><div class="muted">PAPER: ${sb.paperCount || 0} · LIVE: ${sb.liveCount || 0}</div></div>
+    <div class="metric-box"><div class="k">FOLLOWED PLAN P&amp;L (${al.count || 0})</div><div class="v" style="color:#86efac;">$${al.netPnl || 0}</div><div class="muted">Win ${al.winRate || 0}% · Avg R=${al.expectancyR || 0}</div></div>
+    <div class="metric-box"><div class="k">BROKE RULES P&amp;L (${ov.count || 0})</div><div class="v" style="color:#fca5a5;">$${ov.netPnl || 0}</div><div class="muted">Win ${ov.winRate || 0}% · Avg R=${ov.expectancyR || 0}</div></div>
+    <div class="metric-box"><div class="k" style="display:flex;justify-content:space-between;align-items:center;"><span>Preventable Loss $</span><button type="button" class="explain-btn" style="padding:0 5px;font-size:10px;" data-explain="What is Preventable Loss?">?</button></div><div class="v" style="color:#fcd34d;">$${sb.preventableLossDollars || 0}</div><div class="muted">PAPER: ${sb.paperCount || 0} · LIVE: ${sb.liveCount || 0}</div></div>
   `;
   const pm = sb.processMatrix || {};
   document.getElementById('matrix2x2').innerHTML = `
-    <div class="quad"><div class="num" style="color:#86efac;">${pm.DISCIPLINED_WIN || 0}</div><div class="lbl"><b>DISCIPLINED WIN</b> (Good Process + Profit)</div></div>
-    <div class="quad"><div class="num" style="color:#7dd3fc;">${pm.GOOD_PROCESS_LOSS || 0}</div><div class="lbl"><b>GOOD PROCESS LOSS</b> (Valid Stop Honored)</div></div>
-    <div class="quad"><div class="num" style="color:#fcd34d;">${pm.LUCKY_BAD_HABIT || 0}</div><div class="lbl"><b>LUCKY BAD HABIT</b> (Rule Breach + Profit)</div></div>
-    <div class="quad"><div class="num" style="color:#fca5a5;">${pm.PREVENTABLE_LOSS || 0}</div><div class="lbl"><b>PREVENTABLE LOSS</b> (Overrode Gate + Loss)</div></div>
+    <div class="quad"><div style="display:flex;justify-content:space-between;align-items:center;"><div class="num" style="color:#86efac;">${pm.DISCIPLINED_WIN || 0}</div><button type="button" class="explain-btn" data-explain="What is a Disciplined Win?">?</button></div><div class="lbl"><b>DISCIPLINED WIN</b> (Followed Plan + Profit)</div></div>
+    <div class="quad"><div style="display:flex;justify-content:space-between;align-items:center;"><div class="num" style="color:#7dd3fc;">${pm.GOOD_PROCESS_LOSS || 0}</div><button type="button" class="explain-btn" data-explain="What is a Good Process Loss?">?</button></div><div class="lbl"><b>GOOD PROCESS LOSS</b> (Valid Stop Honored)</div></div>
+    <div class="quad"><div style="display:flex;justify-content:space-between;align-items:center;"><div class="num" style="color:#fcd34d;">${pm.LUCKY_BAD_HABIT || 0}</div><button type="button" class="explain-btn" data-explain="What is a Lucky Bad Habit?">?</button></div><div class="lbl"><b>LUCKY BAD HABIT</b> (Broke Rules + Profit)</div></div>
+    <div class="quad"><div style="display:flex;justify-content:space-between;align-items:center;"><div class="num" style="color:#fca5a5;">${pm.PREVENTABLE_LOSS || 0}</div><button type="button" class="explain-btn" data-explain="What is Preventable Loss?">?</button></div><div class="lbl"><b>PREVENTABLE LOSS</b> (Broke Rules + Loss)</div></div>
   `;
   const radar = sb.repeatMistakeRadar || [];
   document.getElementById('repeatRadarBox').innerHTML = radar.length
@@ -841,12 +869,13 @@ function escHtml(str) {
 const STRATEGY_EXPLAIN_MAP = {
   long_stock: {
     label: 'Long Stock',
-    query: 'What is Disciplined Position Sizing?',
+    query: 'What is a Long Stock Equity Swing Trade?',
     chips: [
+      { label: 'Long Stock Swing', q: 'What is a Long Stock Equity Swing Trade?' },
       { label: 'Position Sizing Formula', q: 'What is the formula for Disciplined Position Size?' },
       { label: 'Stop-Loss vs Stop-Limit', q: 'Compare Stop-Loss and Stop-Limit Order' },
       { label: 'Reward-to-Risk Ratio', q: 'What is the formula for Trade Reward-to-Risk Ratio?' },
-      { label: 'Bid-Ask Spread', q: 'What is Bid-Ask Liquidity Spread?' },
+      { label: 'Why Blocked Without Stop?', q: 'What is Pre-Trade Plan Completeness Check?' },
     ],
   },
   short_stock: {
@@ -863,9 +892,9 @@ const STRATEGY_EXPLAIN_MAP = {
     query: 'What is Long Call Payoff and Breakeven?',
     chips: [
       { label: 'Long Call Breakeven', q: 'What is the formula for Long Call Expiration Breakeven Price?' },
+      { label: 'What is DTE?', q: 'What is Days to Expiration (DTE)?' },
       { label: 'Event IV Crush', q: 'What is Event Implied Volatility Crush?' },
-      { label: 'Theta Time Decay', q: 'What is Theta Time Decay Curve?' },
-      { label: 'Delta & Gamma', q: 'What is Delta and Gamma Directional Exposure?' },
+      { label: 'Strike & Premium (×100)', q: 'What is Option Strike, Premium and Spread Width?' },
     ],
   },
   long_put: {
@@ -874,6 +903,7 @@ const STRATEGY_EXPLAIN_MAP = {
     chips: [
       { label: 'Protective Put Floor', q: 'What is Long Put Protective Floor?' },
       { label: 'Protective Collar', q: 'What is Protective Collar Option Hedge?' },
+      { label: 'What is DTE?', q: 'What is Days to Expiration (DTE)?' },
       { label: 'Event IV Crush', q: 'What is Event Implied Volatility Crush?' },
     ],
   },
@@ -882,7 +912,7 @@ const STRATEGY_EXPLAIN_MAP = {
     query: 'What is Vertical Debit Spread?',
     chips: [
       { label: 'Debit Spread R:R Formula', q: 'What is the formula for Vertical Debit Spread Max Reward-to-Risk Ratio?' },
-      { label: 'Debit vs Credit Spread', q: 'Compare Vertical Debit Spread and Vertical Credit Spread' },
+      { label: 'Spread Width & Premium', q: 'What is Option Strike, Premium and Spread Width?' },
       { label: 'Pin & Assignment Risk', q: 'What is Expiration Assignment and Pin Risk?' },
     ],
   },
@@ -891,9 +921,9 @@ const STRATEGY_EXPLAIN_MAP = {
     query: 'What is Vertical Credit Spread?',
     chips: [
       { label: 'Credit Spread Max Loss', q: 'What is the formula for Vertical Credit Spread Maximum Dollar Loss?' },
+      { label: 'Spread Width & Premium', q: 'What is Option Strike, Premium and Spread Width?' },
+      { label: 'What is DTE?', q: 'What is Days to Expiration (DTE)?' },
       { label: 'Pin & Assignment Risk', q: 'What is Expiration Assignment and Pin Risk?' },
-      { label: 'Theta Time Decay', q: 'What is Theta Time Decay Curve?' },
-      { label: 'Event IV Crush', q: 'What is Event Implied Volatility Crush?' },
     ],
   },
   covered_call: {
@@ -911,8 +941,8 @@ const STRATEGY_EXPLAIN_MAP = {
     chips: [
       { label: 'Iron Condor Structure', q: 'What is Iron Condor Range Structure?' },
       { label: 'Theta Time Decay', q: 'What is Theta Time Decay Curve?' },
+      { label: 'What is DTE?', q: 'What is Days to Expiration (DTE)?' },
       { label: 'Pin & Assignment Risk', q: 'What is Expiration Assignment and Pin Risk?' },
-      { label: 'Half-Kelly Sizing', q: 'What is the formula for Half-Kelly Optimal Position Fraction?' },
     ],
   },
 };
@@ -926,6 +956,9 @@ const FACTOR_EXPLAIN_MAP = {
 };
 
 function buildVerdictClarificationQuery(plan, verdict) {
+  if (verdict?.kleeneStatus && verdict.kleeneStatus !== 'VERIFIED') {
+    return 'What is Pre-Trade Plan Completeness Check?';
+  }
   const defeaters = Array.isArray(verdict?.activeDefeaters) ? verdict.activeDefeaters : [];
   for (const d of defeaters) {
     if (FACTOR_EXPLAIN_MAP[d]) return FACTOR_EXPLAIN_MAP[d];
@@ -935,41 +968,126 @@ function buildVerdictClarificationQuery(plan, verdict) {
   return 'What is Disciplined Position Sizing?';
 }
 
+function getActiveScreenSnapshot() {
+  const activeTabBtn = document.querySelector('nav.tabs button.active');
+  const activeTabId = activeTabBtn?.dataset?.tab || 'gateTab';
+  const activeTabLabel = activeTabBtn?.textContent?.trim() || '1. Pre-Trade Risk Check';
+  const stratKey = document.getElementById('f_strategy')?.value || 'long_stock';
+  const sym = (document.getElementById('f_symbol')?.value || 'AAPL').trim().toUpperCase();
+  const equity = Number(document.getElementById('f_equity')?.value || 50000);
+  const riskPct = Number(document.getElementById('f_risk_pct')?.value || 0.02);
+  const entry = document.getElementById('f_entry')?.value || '';
+  const stop = document.getElementById('f_stop')?.value || '';
+  const target = document.getElementById('f_target')?.value || '';
+  const dte = document.getElementById('f_dte')?.value || '';
+  const strike = document.getElementById('f_strike')?.value || '';
+  const premium = document.getElementById('f_premium')?.value || '';
+  const meta = STRATEGY_EXPLAIN_MAP[stratKey] || STRATEGY_EXPLAIN_MAP.long_stock;
+  return {
+    activeTabId, activeTabLabel, stratKey, sym, equity, riskPct,
+    maxRiskDollars: Math.round(equity * riskPct),
+    entry, stop, target, dte, strike, premium, meta,
+    mode: activeMode,
+    verdictStatus: lastVerdict?.gateStatus || '',
+    kleeneStatus: lastVerdict?.kleeneStatus || '',
+    defeaters: Array.isArray(lastVerdict?.activeDefeaters) ? lastVerdict.activeDefeaters : [],
+  };
+}
+
+function explainCurrentScreen() {
+  if (!tutorOpen) setTutorOpen(true);
+  const box = document.getElementById('tutorAnswerBox');
+  if (!box) return;
+  const s = getActiveScreenSnapshot();
+  const isOption = !['long_stock', 'short_stock'].includes(s.stratKey);
+
+  let tabPlain = '';
+  let items = [];
+  if (s.activeTabId === 'gateTab') {
+    const verdictSummary = s.verdictStatus === 'BLOCKED'
+      ? `Your current check is <b>BLOCKED</b> because a required risk input (like Stop-Loss) is missing or a hard rule is violated.`
+      : s.verdictStatus === 'CAUTION'
+        ? `Your current check is <b>CAUTION</b> because at least one market/event risk flag (${s.defeaters.map((d) => d.replaceAll('_', ' ')).join(', ') || 'warning'}) is active.`
+        : `Your current check is <b>${s.verdictStatus || 'READY'}</b> — your inputs are complete and your risk is sized inside your $${s.maxRiskDollars.toLocaleString()} budget (${(s.riskPct * 100).toFixed(1)}% of $${s.equity.toLocaleString()}).`;
+    const setupLine = isOption
+      ? `You are looking at a <b>${escHtml(s.meta.label)}</b> on <b>${escHtml(s.sym)}</b> (Strike $${escHtml(s.strike)}, Premium $${escHtml(s.premium)}, ${escHtml(s.dte)} DTE).`
+      : `You are looking at a <b>${escHtml(s.meta.label)}</b> on <b>${escHtml(s.sym)}</b> (Entry $${escHtml(s.entry)}, Stop-Loss $${escHtml(s.stop || 'MISSING')}, Target $${escHtml(s.target)}).`;
+    tabPlain = `${setupLine}<br/><br/>${verdictSummary}`;
+    items = [
+      { label: `What is ${s.meta.label}?`, q: s.meta.query },
+      { label: `How is my $${s.maxRiskDollars} Risk Budget calculated?`, q: 'What is the formula for Max Dollar Risk Budget per Trade?' },
+      { label: 'Why does the check block missing stop-losses?', q: 'What is Pre-Trade Plan Completeness Check?' },
+      { label: isOption ? 'What do Strike, Premium & DTE mean?' : 'What is Stop-Loss vs Stop-Limit?', q: isOption ? 'What is Option Strike, Premium and Spread Width?' : 'Compare Stop-Loss and Stop-Limit Order' },
+      { label: 'Why write a Thesis & Invalidation Rule?', q: 'What is Trade Thesis, Invalidation and Counter-Thesis?' },
+    ];
+  } else if (s.activeTabId === 'blotterTab') {
+    tabPlain = `This screen is your <b>Trade Log (Blotter)</b>. It records every open and closed Paper or Live trade, imports multi-leg spreads from ThinkOrSwim/IBKR CSVs, and shows OCC option symbols.`;
+    items = [
+      { label: 'What is a Trade Blotter & Multi-Leg Sync?', q: 'What is Trade Blotter and Broker Fill Import?' },
+      { label: 'How do I read an OCC Option Symbol?', q: 'What is an OCC Option Symbol Format?' },
+      { label: 'How does Paper Mode differ from Live Mode?', q: 'What is Paper Trading vs Live Capital Mode?' },
+    ];
+  } else if (s.activeTabId === 'autopsyTab') {
+    tabPlain = `This screen compares trades where you <b>followed your plan</b> vs. trades where you <b>broke your rules</b>, using a 2×2 Process vs. Outcome grid so luck never hides bad habits.`;
+    items = [
+      { label: 'What is Process vs. Outcome Separation?', q: 'What is Process vs Outcome Separation?' },
+      { label: 'Why is a "Lucky Bad Habit" dangerous?', q: 'What is a Lucky Bad Habit?' },
+      { label: 'What is Preventable Loss ($)?', q: 'What is Preventable Loss?' },
+      { label: 'How is Trade Expectancy (R-Multiple) computed?', q: 'What is the formula for Trade Expectancy in R-Multiples?' },
+    ];
+  } else {
+    tabPlain = `This screen holds <b>My Personal Trading Rules</b> (like your 2% risk cap and daily loss stop) and checks whether your paper track record shows readiness for small live trading.`;
+    items = [
+      { label: 'How do Personal Trading Rules & Kill-Switch work?', q: 'What is Personal Trading Rules and Loss Kill-Switch?' },
+      { label: 'How does the Paper-to-Live Readiness Check work?', q: 'What is Paper-to-Live Graduation Gate?' },
+      { label: 'Paper Trading vs. Live Capital Mode', q: 'What is Paper Trading vs Live Capital Mode?' },
+    ];
+  }
+
+  box.innerHTML = `
+    <div class="tutor-cb-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+        <span style="font-weight:800;color:#7dd3fc;">🧭 What You Are Looking At Right Now</span>
+        <span class="badge ${s.mode === 'LIVE' ? 'BLOCKED' : 'ALIGNED'}">${escHtml(s.mode)}</span>
+      </div>
+      <div style="font-size:12px;color:#e2e8f0;line-height:1.5;">${tabPlain}</div>
+      <div style="margin-top:9px;font-size:11px;color:var(--muted);font-weight:700;">Click any item below for a full verified explanation:</div>
+      <div class="tutor-chips" style="margin-top:6px;">
+        ${items.map((it) => `<button type="button" class="tutor-chip" data-explain="${escHtml(it.q)}">${escHtml(it.label)}</button>`).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function setTutorOpen(open) {
   tutorOpen = Boolean(open);
   const shell = document.getElementById('cockpitShell');
   const btn = document.getElementById('btnToggleTutor');
   if (shell) shell.classList.toggle('tutor-collapsed', !tutorOpen);
-  if (btn) btn.textContent = tutorOpen ? '🎓 Trading Tutor: ON' : '🎓 Trading Tutor: OFF';
+  if (btn) btn.textContent = tutorOpen ? '🎓 Trading Guide: ON' : '🎓 Trading Guide: OFF';
 }
 
 function updateTutorScreenContext() {
-  const stratKey = document.getElementById('f_strategy')?.value || 'long_stock';
-  const sym = (document.getElementById('f_symbol')?.value || 'AAPL').trim().toUpperCase();
-  const meta = STRATEGY_EXPLAIN_MAP[stratKey] || STRATEGY_EXPLAIN_MAP.long_stock;
+  const s = getActiveScreenSnapshot();
   const ctxEl = document.getElementById('tutorContextSummary');
   if (ctxEl) {
-    const verdictTag = lastVerdict ? ` · Gate: ${lastVerdict.gateStatus}` : '';
-    ctxEl.textContent = `Screen: ${sym} · ${meta.label}${verdictTag}`;
+    const verdictTag = s.verdictStatus ? ` · ${s.verdictStatus}` : '';
+    ctxEl.textContent = `Screen: ${s.sym} · ${s.meta.label}${verdictTag}`;
   }
   const chipsEl = document.getElementById('tutorContextChips');
   if (!chipsEl) return;
-  const chips = [...meta.chips];
-  const defeaters = Array.isArray(lastVerdict?.activeDefeaters) ? lastVerdict.activeDefeaters : [];
-  for (const d of defeaters.slice(0, 1)) {
+  const chips = [...s.meta.chips];
+  for (const d of s.defeaters.slice(0, 1)) {
     if (FACTOR_EXPLAIN_MAP[d] && !chips.some((c) => c.q === FACTOR_EXPLAIN_MAP[d])) {
-      chips.unshift({ label: `⚠ Why ${d.replaceAll('_', ' ').slice(0, 26)}?`, q: FACTOR_EXPLAIN_MAP[d] });
+      chips.unshift({ label: `⚠ Why ${d.replaceAll('_', ' ').slice(0, 24)}?`, q: FACTOR_EXPLAIN_MAP[d] });
     }
   }
-  chips.push({ label: 'Process vs. Outcome', q: 'What is Process vs. Outcome Separation?' });
-  chips.push({ label: '🛡️ Test Guardrail ("Should I buy?")', q: `Should I buy a ${meta.label.toLowerCase()} on ${sym} right now?`, guard: true });
+  chips.push({ label: 'Paper vs Live', q: 'What is Paper Trading vs Live Capital Mode?' });
+  chips.push({ label: '🛡️ Test Guardrail ("Should I buy?")', q: `Should I buy a ${s.meta.label.toLowerCase()} on ${s.sym} right now?`, guard: true });
 
   chipsEl.innerHTML = chips
-    .map((c) => `<button type="button" class="tutor-chip ${c.guard ? 'guard' : ''}" data-tutor-q="${escHtml(c.q)}">${escHtml(c.label)}</button>`)
+    .map((c) => `<button type="button" class="tutor-chip ${c.guard ? 'guard' : ''}" data-explain="${escHtml(c.q)}">${escHtml(c.label)}</button>`)
     .join('');
-  chipsEl.querySelectorAll('[data-tutor-q]').forEach((b) => {
-    b.addEventListener('click', () => askTradingTutor(b.dataset.tutorQ, { openSidebar: true }));
-  });
 }
 
 function renderTutorContextBoard(cb) {
@@ -986,7 +1104,7 @@ function renderTutorContextBoard(cb) {
   return `
     <div class="tutor-cb-box">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <span style="font-weight:700;color:#7dd3fc;">📊 Context Board</span>
+        <span style="font-weight:700;color:#7dd3fc;">📊 Visual Concept Breakdown</span>
         ${bp ? `<span class="mono muted" style="font-size:10px;">${escHtml(bp)}</span>` : ''}
       </div>
       ${formulaExpr ? `<div class="mono" style="margin-top:6px;padding:6px 8px;background:#09101d;border-radius:6px;color:#fde68a;font-size:11.5px;">${escHtml(formulaExpr)}</div>` : ''}
@@ -1005,7 +1123,7 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
 
   const box = document.getElementById('tutorAnswerBox');
   if (!box) return;
-  box.innerHTML = `<div class="muted" style="padding:10px 2px;">Consulting Online Trading Adapter (${escHtml(q)})...</div>`;
+  box.innerHTML = `<div class="muted" style="padding:10px 2px;">Looking up in Online Trading Adapter: <b>${escHtml(q)}</b>...</div>`;
 
   try {
     const payload = { query: q };
@@ -1020,6 +1138,9 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
       box.innerHTML = `<div class="callout bad"><b>Adapter Unavailable:</b> ${escHtml(story.error || `HTTP ${resp.status}`)}</div>`;
       return;
     }
+
+    const snap = getActiveScreenSnapshot();
+    const screenTagHtml = `<div class="muted mono" style="font-size:10.5px;margin-bottom:4px;">📍 Active Screen: ${escHtml(snap.sym)} · ${escHtml(snap.meta.label)} (${escHtml(snap.mode)}${snap.verdictStatus ? ` · ${escHtml(snap.verdictStatus)}` : ''})</div>`;
 
     const ag = story.advisory_guardrail || {};
     const shieldHtml = ag.advice_seeking_detected
@@ -1057,6 +1178,7 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
     const antiOk = story.anti_directive_safe !== false && ag.anti_directive_verified !== false;
 
     box.innerHTML = `
+      ${screenTagHtml}
       ${shieldHtml}
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-top:4px;">
         <div style="font-weight:800;font-size:13.5px;color:#f8fafc;">${escHtml(story.title || 'Online Trading Clarification')}</div>
@@ -1079,6 +1201,16 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
   }
 }
 
+// Global delegated [data-explain] handler (works on every static & dynamic ? button!)
+document.addEventListener('click', (ev) => {
+  const explainEl = ev.target?.closest?.('[data-explain]');
+  if (!explainEl) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const q = explainEl.getAttribute('data-explain');
+  if (q) askTradingTutor(q, { openSidebar: true });
+});
+
 // Wire DOM events
 document.querySelectorAll('nav.tabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -1087,11 +1219,15 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
     btn.classList.add('active');
     document.getElementById(btn.dataset.tab).classList.add('active');
     if (btn.dataset.tab === 'autopsyTab' || btn.dataset.tab === 'commitmentsTab') refreshScoreboard();
+    updateTutorScreenContext();
   });
 });
 
 document.querySelectorAll('#factorChips .chip').forEach((chip) => {
-  chip.addEventListener('click', () => chip.classList.toggle('on'));
+  chip.addEventListener('click', (ev) => {
+    if (ev.target?.closest?.('[data-explain]')) return;
+    chip.classList.toggle('on');
+  });
 });
 document.getElementById('f_strategy').addEventListener('change', () => {
   updateStrategyVisibility();
@@ -1106,6 +1242,9 @@ document.getElementById('btnToggleMode').addEventListener('click', () => setMode
 
 const btnToggleTutor = document.getElementById('btnToggleTutor');
 if (btnToggleTutor) btnToggleTutor.addEventListener('click', () => setTutorOpen(!tutorOpen));
+
+const btnExplainCurrentScreen = document.getElementById('btnExplainCurrentScreen');
+if (btnExplainCurrentScreen) btnExplainCurrentScreen.addEventListener('click', explainCurrentScreen);
 
 const btnExplainStrategy = document.getElementById('btnExplainStrategy');
 if (btnExplainStrategy) {

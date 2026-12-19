@@ -193,11 +193,11 @@
 <body>
 <header>
   <div class="brand">
-    <h1>Neev Trade Lab <span style="color:var(--accent);font-weight:400;">v0.2 | Proof-Carrying Trading Cockpit</span></h1>
-    <span class="sub">PAPER ⇄ LIVE Dual-Mode · Proof-Carrying BrokerAdapter · Lorenzen Commitment Store · Docked Online Trading Adapter</span>
+    <h1>Neev Trade Lab <span style="color:var(--accent);font-weight:400;">v0.2 | Disciplined Trading Cockpit</span></h1>
+    <span class="sub">Paper &amp; Live Practice · Pre-Trade Risk Check · Personal Trading Rules · Docked Online Trading Guide</span>
   </div>
   <div class="status-pills">
-    <button id="btnToggleTutor" class="btn sm" style="border-color:rgba(56,189,248,0.55);color:#7dd3fc;">🎓 Trading Tutor: ON</button>
+    <button id="btnToggleTutor" class="btn sm" style="border-color:rgba(56,189,248,0.55);color:#7dd3fc;">🎓 Trading Guide: ON</button>
     <span id="pillMode" class="pill ok">MODE: PAPER SANDBOX</span>
     <button id="btnToggleMode" class="btn sm">Arm LIVE Mode</button>
     <span id="pillAuth" class="pill warn">Guest Preview (Sign in to Save)</span>
@@ -210,29 +210,36 @@
 <div id="authNoticeBanner" class="auth-notice" role="alert"></div>
 
 <nav class="tabs">
-  <button class="active" data-tab="gateTab">1. Pre-Trade Proof Gate</button>
-  <button data-tab="blotterTab">2. Dual-Mode Blotter &amp; Broker Sync</button>
-  <button data-tab="autopsyTab">3. Post-Trade Autopsy &amp; ROI</button>
-  <button data-tab="commitmentsTab">4. Commitment Store &amp; Graduation Gate</button>
+  <button class="active" data-tab="gateTab">1. Pre-Trade Risk Check</button>
+  <button data-tab="blotterTab">2. Trade Log &amp; Broker Import</button>
+  <button data-tab="autopsyTab">3. Trade Review &amp; Results</button>
+  <button data-tab="commitmentsTab">4. My Trading Rules &amp; Live Readiness</button>
 </nav>
 
 <div id="cockpitShell" class="cockpit-shell">
 <main>
   <section id="gateTab" class="tab-pane active">
     <div class="presets">
-      <span class="muted" style="align-self:center;">Quick Presets:</span>
-      <button class="btn sm" data-preset="equity_clean">Clean Equity Swing (AAPL)</button>
+      <span class="muted" style="align-self:center;">Quick Examples:</span>
+      <button class="btn sm" data-preset="equity_clean">Stock Swing Example (AAPL)</button>
       <button class="btn sm" data-preset="call_iv_trap">Pre-Earnings Call IV Trap (NVDA)</button>
       <button class="btn sm" data-preset="credit_spread">SPY Put Credit Spread</button>
       <button class="btn sm" data-preset="iron_condor">QQQ Iron Condor</button>
-      <button class="btn sm" data-preset="missing_stop">Missing Stop (Kleene K3 Block)</button>
+      <button class="btn sm" data-preset="missing_stop">Missing Stop-Loss (Blocked Plan)</button>
     </div>
 
     <div class="grid-2">
       <div class="card">
-        <h2>Trade Plan &amp; Broker Venue <span class="muted">Equities &amp; Options</span></h2>
+        <h2>
+          <span>Trade Plan &amp; Broker Venue <span class="muted">Equities &amp; Options</span></span>
+          <button type="button" class="explain-btn" data-explain="What is Paper Trading vs Live Capital Mode?">? Paper vs Live</button>
+        </h2>
         <div class="form-grid">
-          <label class="field">Broker Adapter Venue
+          <label class="field">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Broker Venue</span>
+              <button type="button" class="explain-btn" data-explain="What is a Trade Blotter and Broker Fill Import?">?</button>
+            </span>
             <select id="f_venue">
               <option value="paper_ledger">Paper Ledger (Instant)</option>
               <option value="thinkorswim">ThinkOrSwim / Schwab (Sync)</option>
@@ -258,59 +265,144 @@
               <option value="iron_condor">Iron Condor</option>
             </select>
           </label>
-          <label class="field">Account Equity ($) <input id="f_equity" type="number" value="50000" step="100" /></label>
-          <label class="field">Max Risk % (0.02 = 2%) <input id="f_risk_pct" type="number" value="0.02" step="0.005" /></label>
+          <label class="field">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Account Equity ($)</span>
+              <button type="button" class="explain-btn" data-explain="What is the formula for Max Dollar Risk Budget per Trade?">?</button>
+            </span>
+            <input id="f_equity" type="number" value="50000" step="100" />
+          </label>
+          <label class="field">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Max Risk % (0.02 = 2%)</span>
+              <button type="button" class="explain-btn" data-explain="What is Disciplined Position Sizing?">?</button>
+            </span>
+            <input id="f_risk_pct" type="number" value="0.02" step="0.005" />
+          </label>
           <label class="field eq-field cc-field">Entry Price ($) <input id="f_entry" type="number" value="195" step="0.1" /></label>
-          <label class="field eq-field cc-field">Stop / Invalidation ($) <input id="f_stop" type="number" value="189" step="0.1" /></label>
-          <label class="field eq-field">Target Price ($) <input id="f_target" type="number" value="210" step="0.1" /></label>
+          <label class="field eq-field cc-field">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Stop-Loss / Exit If Wrong ($)</span>
+              <button type="button" class="explain-btn" data-explain="Compare Stop-Loss and Stop-Limit Order">?</button>
+            </span>
+            <input id="f_stop" type="number" value="189" step="0.1" />
+          </label>
+          <label class="field eq-field">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Target Price ($)</span>
+              <button type="button" class="explain-btn" data-explain="What is the formula for Trade Reward-to-Risk Ratio?">?</button>
+            </span>
+            <input id="f_target" type="number" value="210" step="0.1" />
+          </label>
           <label class="field eq-field cc-field">Shares (optional) <input id="f_shares" type="number" placeholder="auto" /></label>
 
-          <label class="field opt-field" style="display:none;">Contracts <input id="f_contracts" type="number" value="2" /></label>
-          <label class="field opt-field" style="display:none;">Option Right
+          <label class="field opt-field" style="display:none;">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Contracts (×100 sh)</span>
+              <button type="button" class="explain-btn" data-explain="What is the formula for Option Contract Total Dollar Cost?">?</button>
+            </span>
+            <input id="f_contracts" type="number" value="2" />
+          </label>
+          <label class="field opt-field" style="display:none;">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Option Right</span>
+              <button type="button" class="explain-btn" data-explain="What is Option Strike, Premium and Spread Width?">?</button>
+            </span>
             <select id="f_opt_type">
               <option value="call">Call (C)</option>
               <option value="put">Put (P)</option>
             </select>
           </label>
-          <label class="field opt-field" style="display:none;">Strike ($) <input id="f_strike" type="number" value="140" step="0.5" /></label>
-          <label class="field opt-field" style="display:none;">Premium / Net Credit-Debit ($) <input id="f_premium" type="number" value="3.50" step="0.05" /></label>
-          <label class="field opt-field spread-field" style="display:none;">Spread Width ($) <input id="f_width" type="number" value="5" step="0.5" /></label>
-          <label class="field opt-field" style="display:none;">DTE (Days to Expiry) <input id="f_dte" type="number" value="30" /></label>
-          <label class="field opt-field" style="display:none;">Expiration (YYYY-MM-DD) <input id="f_exp" value="2027-01-15" /></label>
-          <label class="field">Bid ($) <input id="f_bid" type="number" step="0.01" placeholder="optional" /></label>
-          <label class="field">Ask ($) <input id="f_ask" type="number" step="0.01" placeholder="optional" /></label>
+          <label class="field opt-field" style="display:none;">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Strike ($)</span>
+              <button type="button" class="explain-btn" data-explain="What is Option Strike, Premium and Spread Width?">?</button>
+            </span>
+            <input id="f_strike" type="number" value="140" step="0.5" />
+          </label>
+          <label class="field opt-field" style="display:none;">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Premium / Credit-Debit ($)</span>
+              <button type="button" class="explain-btn" data-explain="What is Option Strike, Premium and Spread Width?">?</button>
+            </span>
+            <input id="f_premium" type="number" value="3.50" step="0.05" />
+          </label>
+          <label class="field opt-field spread-field" style="display:none;">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Spread Width ($)</span>
+              <button type="button" class="explain-btn" data-explain="What is Option Strike, Premium and Spread Width?">?</button>
+            </span>
+            <input id="f_width" type="number" value="5" step="0.5" />
+          </label>
+          <label class="field opt-field" style="display:none;">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>DTE (Days to Expiry)</span>
+              <button type="button" class="explain-btn" data-explain="What is Days to Expiration (DTE)?">?</button>
+            </span>
+            <input id="f_dte" type="number" value="30" />
+          </label>
+          <label class="field opt-field" style="display:none;">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Expiration Date</span>
+              <button type="button" class="explain-btn" data-explain="What is an OCC Option Symbol Format?">?</button>
+            </span>
+            <input id="f_exp" value="2027-01-15" />
+          </label>
+          <label class="field">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Bid ($)</span>
+              <button type="button" class="explain-btn" data-explain="What is Bid-Ask Liquidity Spread?">?</button>
+            </span>
+            <input id="f_bid" type="number" step="0.01" placeholder="optional" />
+          </label>
+          <label class="field">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Ask ($)</span>
+              <button type="button" class="explain-btn" data-explain="What is Bid-Ask Liquidity Spread?">?</button>
+            </span>
+            <input id="f_ask" type="number" step="0.01" placeholder="optional" />
+          </label>
         </div>
 
         <div style="margin-top:12px;">
-          <label class="field">Written Pre-Trade Thesis &amp; Popperian Falsification Condition
+          <label class="field">
+            <span style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <span>Why This Trade &amp; When I'm Wrong (Exit Condition)</span>
+              <button type="button" class="explain-btn" data-explain="What is Trade Thesis, Invalidation and Counter-Thesis?">? Why Write This</button>
+            </span>
             <textarea id="f_thesis" rows="2" maxlength="1000">Breakout above 50-day consolidation on rising volume; invalidated if daily close breaks below 189 support.</textarea>
           </label>
         </div>
 
         <div style="margin-top:12px;">
-          <div class="muted">Qualitative Risk &amp; Event Factors (click to toggle):</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="muted">Risk &amp; Market Conditions (click a chip to toggle, or click <b>?</b> to learn what it means):</span>
+          </div>
           <div class="factor-chips" id="factorChips">
-            <span class="chip pro on" data-key="limit_collar_or_settled_cash">+ Limit Collar / Settled Cash</span>
-            <span class="chip con" data-key="uncollared_illiquid_market_order">- Uncollared Illiquid Market Order</span>
-            <span class="chip con" data-key="margin_pdt_breach_under_25k">- PDT Breach (&lt; $25k Margin)</span>
-            <span class="chip pro on" data-key="defined_risk_spread_or_cap">+ Defined Risk Cap</span>
-            <span class="chip pro on" data-key="tight_liquid_option_chain">+ Tight Liquid Option Chain</span>
-            <span class="chip pro on" data-key="sufficient_dte_exit_buffer">+ Sufficient DTE Exit Buffer</span>
-            <span class="chip con" data-key="pre_event_iv_crush_exposure">- Pre-Event IV Crush (Earnings/FOMC)</span>
-            <span class="chip con" data-key="wide_illiquid_option_spread">- Wide Illiquid Option Spread</span>
-            <span class="chip con" data-key="short_dte_pin_assignment_hazard">- Short-DTE Pin/Assignment Risk</span>
+            <span class="chip pro on" data-key="limit_collar_or_settled_cash">+ Limit Order / Settled Cash <button type="button" class="explain-btn" style="margin-left:4px;padding:0 5px;" data-explain="What is T+1 Settlement and Good-Faith Cash Violation?">?</button></span>
+            <span class="chip con" data-key="uncollared_illiquid_market_order">- Illiquid Market Order <button type="button" class="explain-btn" style="margin-left:4px;padding:0 5px;" data-explain="What is Execution Slippage and Order-Book Depth?">?</button></span>
+            <span class="chip con" data-key="margin_pdt_breach_under_25k">- PDT Breach (&lt; $25k Margin) <button type="button" class="explain-btn" style="margin-left:4px;padding:0 5px;" data-explain="What is Pattern Day Trader Equity Floor?">?</button></span>
+            <span class="chip pro on" data-key="defined_risk_spread_or_cap">+ Defined Risk Cap <button type="button" class="explain-btn" style="margin-left:4px;padding:0 5px;" data-explain="What is Vertical Debit Spread?">?</button></span>
+            <span class="chip pro on" data-key="tight_liquid_option_chain">+ Tight Liquid Option Chain <button type="button" class="explain-btn" style="margin-left:4px;padding:0 5px;" data-explain="What is Bid-Ask Liquidity Spread?">?</button></span>
+            <span class="chip pro on" data-key="sufficient_dte_exit_buffer">+ Enough Days Before Expiry (DTE) <button type="button" class="explain-btn" style="margin-left:4px;padding:0 5px;" data-explain="What is Days to Expiration (DTE)?">?</button></span>
+            <span class="chip con" data-key="pre_event_iv_crush_exposure">- Pre-Event IV Crush (Earnings/FOMC) <button type="button" class="explain-btn" style="margin-left:4px;padding:0 5px;" data-explain="What is Event Implied Volatility Crush?">?</button></span>
+            <span class="chip con" data-key="wide_illiquid_option_spread">- Wide Illiquid Option Spread <button type="button" class="explain-btn" style="margin-left:4px;padding:0 5px;" data-explain="What is Bid-Ask Liquidity Spread?">?</button></span>
+            <span class="chip con" data-key="short_dte_pin_assignment_hazard">- Short-DTE Pin/Assignment Risk <button type="button" class="explain-btn" style="margin-left:4px;padding:0 5px;" data-explain="What is Expiration Assignment and Pin Risk?">?</button></span>
           </div>
         </div>
 
         <div style="margin-top:14px;">
-          <button class="btn primary" id="btnEvaluateGate">Compile Sealed OrderProofEnvelope</button>
+          <button class="btn primary" id="btnEvaluateGate">Check My Trade Plan</button>
         </div>
       </div>
 
       <div class="card">
-        <h2>OrderProofEnvelope &amp; Gate Verdict <span id="verdictProofHash" class="muted mono"></span></h2>
+        <h2>
+          <span>Pre-Trade Check Result <span id="verdictProofHash" class="muted mono"></span></span>
+          <button type="button" class="explain-btn" data-explain="What is Pre-Trade Plan Completeness Check?">? How Check Works</button>
+        </h2>
         <div id="verdictContainer">
-          <div class="muted">Compile a trade plan to inspect Kleene K3 completeness, Commitment Store contradictions, exact payoff math, and Steel-Man counter-thesis.</div>
+          <div class="muted">Click <b>Check My Trade Plan</b> to verify stop-loss completeness, personal rule conflicts, exact payoff math, and the strongest case against your trade.</div>
         </div>
       </div>
     </div>
@@ -319,7 +411,10 @@
   <section id="blotterTab" class="tab-pane">
     <div class="grid-2">
       <div class="card">
-        <h2>Broker Fill Importer (ThinkOrSwim Multi-Leg &amp; Equities)</h2>
+        <h2>
+          <span>Broker Fill Importer (ThinkOrSwim, IBKR &amp; More)</span>
+          <button type="button" class="explain-btn" data-explain="What is Trade Blotter and Broker Fill Import?">? Explain</button>
+        </h2>
         <div class="presets">
           <span class="muted" style="align-self:center;">1-Click Sample Imports:</span>
           <button class="btn sm primary" data-sample-csv="sample_thinkorswim_multileg.csv">ThinkOrSwim Multi-Leg Spreads</button>
@@ -330,21 +425,27 @@
         <textarea id="csvPasteArea" rows="4" placeholder="Paste ThinkOrSwim (single or multi-leg vertical/iron condor), IBKR, Tastytrade, Robinhood, or Generic CSV here..."></textarea>
         <div style="margin-top:8px; display:flex; gap:10px; align-items:center;">
           <button class="btn primary sm" id="btnImportCsv">Import CSV under Active Mode</button>
-          <span class="muted">Groups simultaneous ToS option legs into spreads &amp; condors automatically.</span>
+          <span class="muted">Automatically groups multi-leg option fills into spreads &amp; condors.</span>
         </div>
       </div>
 
       <div class="card">
-        <h2>Proof-Carrying BrokerAdapter Status</h2>
-        <div id="alpacaInfoBox" class="muted" style="margin-bottom:10px;">Checking broker adapter guardrails...</div>
+        <h2>
+          <span>Broker Safety Guardrails</span>
+          <button type="button" class="explain-btn" data-explain="What is Paper Trading vs Live Capital Mode?">? Explain</button>
+        </h2>
+        <div id="alpacaInfoBox" class="muted" style="margin-bottom:10px;">Checking broker guardrails...</div>
         <p class="muted">
-          All venues enforce <b>OrderProofEnvelope</b> verification (tamper-evident hash, Kleene K3 completeness, idempotent client order ID, Lorenzen Commitment Store check, and read-only live safety lock).
+          Every trade record verifies required risk bounds (no missing stop-loss), checks your personal rules, and keeps live automated order firing safely locked in v0.2.
         </p>
       </div>
     </div>
 
     <div class="card">
-      <h2>Personal Dual-Mode Trade Blotter (PAPER &amp; LIVE)</h2>
+      <h2>
+        <span>My Trade Log / Blotter (PAPER &amp; LIVE)</span>
+        <button type="button" class="explain-btn" data-explain="What is an OCC Option Symbol Format?">? Option Symbols (OCC)</button>
+      </h2>
       <div style="overflow-x:auto;">
         <table>
           <thead>
@@ -353,18 +454,18 @@
               <th>Symbol</th>
               <th>Strategy</th>
               <th>Venue</th>
-              <th>Gate</th>
+              <th>Check</th>
               <th>Qty</th>
               <th>Entry</th>
               <th>Exit</th>
               <th>P&amp;L ($)</th>
               <th>R</th>
-              <th>Quadrant</th>
+              <th>Outcome Type</th>
               <th>Action</th>
             </tr>
           </thead>
           <tbody id="blotterBody">
-            <tr><td colspan="12" class="muted">Sign in with Google to view and save your personal PAPER &amp; LIVE blotter.</td></tr>
+            <tr><td colspan="12" class="muted">Sign in with Google to view and save your personal PAPER &amp; LIVE trade log.</td></tr>
           </tbody>
         </table>
       </div>
@@ -373,25 +474,34 @@
 
   <section id="autopsyTab" class="tab-pane">
     <div class="presets">
-      <span class="muted" style="align-self:center;">Scoreboard Mode Filter:</span>
+      <span class="muted" style="align-self:center;">Filter Results:</span>
       <button class="btn sm primary" data-sb-mode="ALL">ALL</button>
       <button class="btn sm" data-sb-mode="PAPER">PAPER Only</button>
       <button class="btn sm" data-sb-mode="LIVE">LIVE Only</button>
     </div>
     <div class="grid-2">
       <div class="card">
-        <h2>Aligned vs. Overridden ROI Scoreboard <span class="muted">Empirical Hypothesis Test</span></h2>
+        <h2>
+          <span>Followed-Plan vs. Rule-Break Results</span>
+          <button type="button" class="explain-btn" data-explain="What is Post-Trade Review, Preventable Loss and Live Readiness?">? Explain</button>
+        </h2>
         <div class="metrics-grid" id="roiScoreboardGrid"></div>
-        <h2 style="margin-top:14px;">2×2 Process vs. Outcome Matrix <button type="button" class="explain-btn" id="btnExplainProcessOutcome" title="Ask Online Trading Adapter about Process vs. Outcome Separation">? Explain</button></h2>
+        <h2 style="margin-top:14px;">2×2 Process vs. Outcome Grid <button type="button" class="explain-btn" id="btnExplainProcessOutcome" title="Ask Online Trading Adapter about Process vs. Outcome Separation">? Explain</button></h2>
         <div class="matrix-2x2" id="matrix2x2"></div>
       </div>
 
       <div class="card">
-        <h2>Repeat Mistake Radar <span class="muted">Cross-Mode Trade Memory</span></h2>
-        <div id="repeatRadarBox" class="muted">Close &amp; audit trades to populate recurring mistake tracking.</div>
+        <h2>
+          <span>Repeat Mistake Tracker <span class="muted">Recurring Habits</span></span>
+          <button type="button" class="explain-btn" data-explain="What is Post-Trade Review, Preventable Loss and Live Readiness?">?</button>
+        </h2>
+        <div id="repeatRadarBox" class="muted">Close &amp; review trades to track recurring mistakes.</div>
 
-        <h2 style="margin-top:18px;">Post-Trade Socratic Autopsy &amp; Debrief</h2>
-        <div id="autopsyDetailBox" class="muted">Select a closed trade from the Blotter (click <b>Autopsy</b>) to inspect Toulmin Warrants, Socratic Elenchus questions, and run a Socratic Debrief.</div>
+        <h2 style="margin-top:18px;">
+          <span>Post-Trade Review &amp; Coaching Debrief</span>
+          <button type="button" class="explain-btn" data-explain="What is Process vs Outcome Separation?">?</button>
+        </h2>
+        <div id="autopsyDetailBox" class="muted">Select a closed trade from the Trade Log (click <b>Review</b>) to see what worked, what broke your rules, and self-review questions.</div>
       </div>
     </div>
   </section>
@@ -399,13 +509,19 @@
   <section id="commitmentsTab" class="tab-pane">
     <div class="grid-2">
       <div class="card">
-        <h2>Lorenzen Personal Commitment Store <span class="muted">Enforced Pre-Wire</span></h2>
-        <div class="muted" style="margin-bottom:10px;">Toggle your active trading commitments below. Every outgoing OrderProofEnvelope checks for contradictions against these rules.</div>
+        <h2>
+          <span>My Personal Trading Rules <span class="muted">Checked Before Every Trade</span></span>
+          <button type="button" class="explain-btn" data-explain="What is Personal Trading Rules and Loss Kill-Switch?">? Explain</button>
+        </h2>
+        <div class="muted" style="margin-bottom:10px;">Toggle your personal trading rules below. Before every trade, the Pre-Trade Check alerts you if a plan contradicts your own rules.</div>
         <div id="commitmentsList"></div>
       </div>
 
       <div class="card">
-        <h2>Paper-to-Live Graduation Gate <span class="muted">Promote on Proof · Demote on Tilt</span></h2>
+        <h2>
+          <span>Ready for Live Trading? <span class="muted">Paper-to-Live Check</span></span>
+          <button type="button" class="explain-btn" data-explain="What is Paper-to-Live Graduation Gate?">? Explain</button>
+        </h2>
         <div id="graduationGateBox" class="muted">Evaluating paper discipline and live tilt status...</div>
       </div>
     </div>
@@ -415,8 +531,8 @@
 <aside id="tutorSidebar" class="tutor-sidebar" aria-label="Online Trading Knowledge Adapter">
   <div class="tutor-header">
     <div>
-      <h2 class="tutor-title">🎓 Online Trading Adapter</h2>
-      <div class="tutor-sub">3 Packs · 31 Concepts · 14 Formulas · 5 Rules (L3_GOLD)</div>
+      <h2 class="tutor-title">🎓 Online Trading Guide</h2>
+      <div class="tutor-sub">4 Packs · 41 Concepts · 16 Formulas · 6 Rules (L3_GOLD)</div>
     </div>
     <span id="tutorStatusPill" class="pill ok" style="font-size:10.5px;padding:3px 7px;">CONNECTING...</span>
   </div>
@@ -426,20 +542,22 @@
     <span style="color:#86efac;font-size:10.5px;font-weight:700;">🛡️ Understanding Only</span>
   </div>
 
+  <button type="button" id="btnExplainCurrentScreen" class="btn sm primary" style="width:100%;">🧭 Explain Everything On This Screen</button>
+
   <form id="tutorForm" class="tutor-form">
-    <input id="tutorInput" type="text" placeholder="Ask about anything on this trading screen..." autocomplete="off" />
+    <input id="tutorInput" type="text" placeholder="Ask about ANY word, number, or warning on screen..." autocomplete="off" />
     <button type="submit" id="btnAskTutor" class="btn sm primary">Ask</button>
   </form>
 
   <div>
-    <div class="muted" style="font-size:11px;margin-bottom:5px;">Clarify What's On Screen (1-Click):</div>
+    <div class="muted" style="font-size:11px;margin-bottom:5px;">Tap Any Topic From Your Screen (1-Click):</div>
     <div id="tutorContextChips" class="tutor-chips"></div>
   </div>
 
   <div id="tutorAnswerBox">
     <div class="callout" style="border-left-color:var(--accent);margin-bottom:6px;">
-      <b>Docked Understanding Companion</b><br/>
-      Click any <b>? Explain</b> button on the trading cockpit or tap a topic chip above to clarify what is happening on your screen — grounded in our <code>L3_GOLD</code> Online Trading Knowledge Adapter with <b>Spec v6.8 Understanding-Only Guardrails</b>.
+      <b>Don't understand something on the left?</b><br/>
+      Click <b>🧭 Explain Everything On This Screen</b> above, click any <b>?</b> button beside a field or warning, or type any question (like <i>"What is DTE?"</i> or <i>"Why is my trade blocked?"</i>).
     </div>
     <a id="tutorFullStageLink" class="btn sm" style="display:block;text-align:center;" href="https://neev-director-836890780989.us-east1.run.app/?domain=online_trading" target="_blank" rel="noopener noreferrer">🎬 Open Full Animated Voice Stage ↗</a>
   </div>
