@@ -1026,13 +1026,40 @@ app.post('/api/tutor/ask', async (req, res) => {
     res.json({
       ...story,
       directorUrl: NEEV_DIRECTOR_URL,
-      directorStageUrl: `${NEEV_DIRECTOR_URL}/?domain=${TUTOR_DOMAIN_ID}&q=${encodeURIComponent(rawQuery)}`,
+      directorStageUrl: `/director/?domain=${TUTOR_DOMAIN_ID}&q=${encodeURIComponent(rawQuery)}`,
     });
   } catch (err) {
     res.status(502).json({
       error: `Online Trading Adapter unavailable: ${String(err?.message || err)}`,
       directorUrl: NEEV_DIRECTOR_URL,
     });
+  }
+});
+
+app.post('/api/tutor/tts', async (req, res) => {
+  const text = String(req.body?.text || '').trim().slice(0, 600);
+  if (!text) return res.status(400).json({ error: 'text is required' });
+  const voice = String(req.body?.voice || 'Kore').trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 35000);
+  try {
+    const resp = await fetch(`${NEEV_DIRECTOR_URL}/api/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice, engine: 'local_kokoro' }),
+      signal: controller.signal,
+    });
+    const buf = Buffer.from(await resp.arrayBuffer());
+    res.status(resp.status);
+    res.setHeader('Content-Type', resp.headers.get('content-type') || 'audio/wav');
+    res.setHeader('Cache-Control', 'no-store');
+    const usedEngine = resp.headers.get('x-tts-engine');
+    if (usedEngine) res.setHeader('X-TTS-Engine', usedEngine);
+    res.send(buf);
+  } catch (err) {
+    res.status(502).json({ error: `Voice synthesis unavailable: ${String(err?.message || err)}` });
+  } finally {
+    clearTimeout(timer);
   }
 });
 
@@ -1047,13 +1074,71 @@ app.post('/api/tutor/funnel', async (req, res) => {
     res.json({
       ...step1,
       directorUrl: NEEV_DIRECTOR_URL,
-      directorStageUrl: `${NEEV_DIRECTOR_URL}/?domain=${TUTOR_DOMAIN_ID}&q=${encodeURIComponent(rawQuery)}`,
+      directorStageUrl: `/director/?domain=${TUTOR_DOMAIN_ID}&q=${encodeURIComponent(rawQuery)}`,
     });
   } catch (err) {
     res.status(502).json({
       error: `Online Trading Adapter unavailable: ${String(err?.message || err)}`,
       directorUrl: NEEV_DIRECTOR_URL,
     });
+  }
+});
+
+// Same-origin /director/ proxy so opening the Full Animated Voice Stage reuses ONE single browser tab cleanly
+const DIRECTOR_FETCH_SHIM = `<script>(function(){const orig=window.fetch.bind(window);window.fetch=function(input,init){if(typeof input==='string'&&(input.startsWith('/api/')||input.startsWith('/auth/'))){return orig('/director'+input,init);}return orig(input,init);};})();</script>`;
+
+app.get(['/director', '/director/'], async (req, res) => {
+  if (req.path === '/director') {
+    const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    return res.redirect(302, `/director/${qs}`);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18000);
+  try {
+    const upstream = await fetch(`${NEEV_DIRECTOR_URL}/`, { signal: controller.signal });
+    let html = await upstream.text();
+    html = html
+      .replace('<head>', `<head>${DIRECTOR_FETCH_SHIM}`)
+      .replaceAll('href="/api/', 'href="/director/api/')
+      .replaceAll('href="/auth/', 'href="/director/auth/');
+    res.status(upstream.status);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(html);
+  } catch (err) {
+    res.status(502).send(`Voice Stage unavailable: ${String(err?.message || err)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+app.all('/director/*', async (req, res) => {
+  const relPath = req.originalUrl.replace(/^\/director/, '') || '/';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 35000);
+  try {
+    const opts = {
+      method: req.method,
+      headers: { Accept: req.headers.accept || '*/*' },
+      signal: controller.signal,
+    };
+    if (!['GET', 'HEAD'].includes(req.method.toUpperCase())) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(req.body || {});
+    }
+    const upstream = await fetch(`${NEEV_DIRECTOR_URL}${relPath}`, opts);
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.status(upstream.status);
+    const ctype = upstream.headers.get('content-type');
+    if (ctype) res.setHeader('Content-Type', ctype);
+    const ttsEng = upstream.headers.get('x-tts-engine');
+    if (ttsEng) res.setHeader('X-TTS-Engine', ttsEng);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buf);
+  } catch (err) {
+    res.status(502).json({ error: `Voice stage proxy failed: ${String(err?.message || err)}` });
+  } finally {
+    clearTimeout(timer);
   }
 });
 

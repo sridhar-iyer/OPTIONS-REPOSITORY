@@ -1113,9 +1113,132 @@ function renderTutorContextBoard(cb) {
   `;
 }
 
+let tutorVoiceSeq = 0;
+let tutorActiveAudioUrl = '';
+let tutorLastBeats = [];
+const tutorAudioCache = new Map();
+let voiceStageWin = null;
+
+function openVoiceStageSingleTab(url) {
+  const targetUrl = String(url || '/director/?domain=online_trading');
+  try {
+    if (voiceStageWin && !voiceStageWin.closed) {
+      voiceStageWin.location.href = targetUrl;
+      voiceStageWin.focus();
+      return;
+    }
+    voiceStageWin = window.open(targetUrl, 'neev_voice_stage');
+    if (voiceStageWin) voiceStageWin.focus();
+  } catch {
+    window.open(targetUrl, 'neev_voice_stage');
+  }
+}
+
+function stopTutorVoice() {
+  tutorVoiceSeq += 1;
+  const audioEl = document.getElementById('tutorAudioPlayer');
+  if (audioEl) {
+    try { audioEl.pause(); audioEl.currentTime = 0; } catch {}
+    audioEl.onplaying = null;
+    audioEl.onended = null;
+    audioEl.onerror = null;
+  }
+  document.querySelectorAll('#tutorAnswerBox .tutor-beat.speaking').forEach((el) => el.classList.remove('speaking'));
+  const btn = document.getElementById('btnTutorListenHere');
+  if (btn) btn.textContent = '🔊 Listen Here';
+  const stEl = document.getElementById('tutorVoiceStatus');
+  if (stEl) stEl.textContent = 'Ready · Kokoro-82M Neural Voice';
+}
+
+async function fetchTutorBeatAudioBlob(text, voice) {
+  const key = `${voice}|${text}`;
+  if (tutorAudioCache.has(key)) return tutorAudioCache.get(key);
+  const resp = await fetch('/api/tutor/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, voice }),
+  });
+  if (!resp.ok) {
+    let msg = `HTTP ${resp.status}`;
+    try { const j = await resp.json(); if (j?.error) msg = j.error; } catch {}
+    throw new Error(msg);
+  }
+  const blob = await resp.blob();
+  tutorAudioCache.set(key, blob);
+  return blob;
+}
+
+async function playTutorStoryVoice(beats) {
+  const list = Array.isArray(beats) ? beats.filter((b) => String(b?.text || '').trim()) : [];
+  if (!list.length) return;
+
+  const btn = document.getElementById('btnTutorListenHere');
+  if (btn && btn.dataset.playing === '1') {
+    stopTutorVoice();
+    btn.dataset.playing = '0';
+    return;
+  }
+
+  stopTutorVoice();
+  const mySeq = tutorVoiceSeq;
+  const audioEl = document.getElementById('tutorAudioPlayer');
+  const stEl = document.getElementById('tutorVoiceStatus');
+  const bar = document.getElementById('tutorVoiceBar');
+  if (bar) bar.style.display = 'flex';
+  if (btn) {
+    btn.dataset.playing = '1';
+    btn.textContent = '⏹ Stop Voice';
+  }
+
+  try {
+    for (let i = 0; i < list.length; i += 1) {
+      if (mySeq !== tutorVoiceSeq) return;
+      const b = list[i];
+      const roleLbl = b.speaker_label || b.speaker_role || `Beat ${i + 1}`;
+      const voice = b.voice || 'Kore';
+      if (stEl) stEl.textContent = `Synthesizing beat ${i + 1}/${list.length} (${roleLbl})...`;
+
+      const blob = await fetchTutorBeatAudioBlob(b.text, voice);
+      if (mySeq !== tutorVoiceSeq) return;
+
+      if (tutorActiveAudioUrl) {
+        try { URL.revokeObjectURL(tutorActiveAudioUrl); } catch {}
+      }
+      tutorActiveAudioUrl = URL.createObjectURL(blob);
+
+      await new Promise((resolve, reject) => {
+        if (!audioEl) { resolve(); return; }
+        audioEl.src = tutorActiveAudioUrl;
+        audioEl.onplaying = () => {
+          if (mySeq !== tutorVoiceSeq) return;
+          document.querySelectorAll('#tutorAnswerBox .tutor-beat').forEach((el, idx) => {
+            el.classList.toggle('speaking', idx === i);
+          });
+          if (stEl) stEl.textContent = `🔊 Speaking (${i + 1}/${list.length}): ${roleLbl}`;
+        };
+        audioEl.onended = () => resolve();
+        audioEl.onerror = () => reject(new Error('Audio playback error'));
+        const p = audioEl.play();
+        if (p && typeof p.catch === 'function') p.catch(reject);
+      });
+    }
+    if (mySeq === tutorVoiceSeq) {
+      document.querySelectorAll('#tutorAnswerBox .tutor-beat.speaking').forEach((el) => el.classList.remove('speaking'));
+      if (stEl) stEl.textContent = '✓ Finished · Click Listen Here to replay';
+      if (btn) { btn.dataset.playing = '0'; btn.textContent = '🔊 Listen Here'; }
+    }
+  } catch (err) {
+    if (mySeq === tutorVoiceSeq) {
+      if (stEl) stEl.textContent = `Voice error: ${err?.message || err}`;
+      if (btn) { btn.dataset.playing = '0'; btn.textContent = '🔊 Listen Here'; }
+    }
+  }
+}
+
 async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = true } = {}) {
   const q = String(rawQuery || '').trim();
   if (!q) return;
+  stopTutorVoice();
   if (openSidebar && !tutorOpen) setTutorOpen(true);
 
   const inputEl = document.getElementById('tutorInput');
@@ -1162,6 +1285,7 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
 
     const cbHtml = renderTutorContextBoard(story.context_board);
     const beats = Array.isArray(story.beats) ? story.beats : [];
+    tutorLastBeats = beats;
     const beatsHtml = beats.map((b, idx) => {
       const role = String(b.speaker_role || 'mentor').toLowerCase();
       const label = b.speaker_label || b.speaker_role || `Beat ${idx + 1}`;
@@ -1174,7 +1298,7 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
     }).join('');
 
     const citation = story?.backstage_proof?.citation || 'Online Trading Knowledge Adapter (L3_GOLD)';
-    const stageUrl = story.directorStageUrl || `${tutorDirectorUrl}/?domain=online_trading&q=${encodeURIComponent(q)}`;
+    const stageUrl = story.directorStageUrl || `/director/?domain=online_trading&q=${encodeURIComponent(q)}`;
     const antiOk = story.anti_directive_safe !== false && ag.anti_directive_verified !== false;
 
     box.innerHTML = `
@@ -1184,14 +1308,26 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
         <div style="font-weight:800;font-size:13.5px;color:#f8fafc;">${escHtml(story.title || 'Online Trading Clarification')}</div>
         <span class="badge ${antiOk ? 'ALIGNED' : 'BLOCKED'}" style="white-space:nowrap;">🛡️ Guard: ${antiOk ? 'PASS' : 'FAIL'}</span>
       </div>
+      ${beats.length ? `
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button type="button" id="btnTutorListenHere" class="btn sm good" style="flex:1;" data-playing="0">🔊 Listen Here</button>
+          <a class="btn sm primary" style="flex:1;text-align:center;" href="${escHtml(stageUrl)}" data-open-stage="${escHtml(stageUrl)}">🎬 Full Stage ↗</a>
+        </div>
+        <div id="tutorVoiceBar" class="tutor-voice-bar" style="display:none;">
+          <div id="tutorVoiceStatus" class="muted mono" style="font-size:10.5px;">Ready · Kokoro-82M Neural Voice</div>
+          <audio id="tutorAudioPlayer" controls preload="none"></audio>
+        </div>
+      ` : ''}
       ${disHtml}
       ${cbHtml}
       <div>${beatsHtml}</div>
       <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:7px;">
         <div class="muted" style="font-size:11px;"><b>Source:</b> ${escHtml(citation)}</div>
-        <a class="btn sm primary" style="text-align:center;" href="${escHtml(stageUrl)}" target="_blank" rel="noopener noreferrer">🎬 Open Full Animated Voice Stage ↗</a>
       </div>
     `;
+
+    const listenBtn = document.getElementById('btnTutorListenHere');
+    if (listenBtn) listenBtn.addEventListener('click', () => playTutorStoryVoice(tutorLastBeats));
 
     box.querySelectorAll('[data-pick-proof]').forEach((btn) => {
       btn.addEventListener('click', () => askTradingTutor(q, { selectedProofId: btn.dataset.pickProof, openSidebar: true }));
@@ -1201,8 +1337,16 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
   }
 }
 
-// Global delegated [data-explain] handler (works on every static & dynamic ? button!)
+// Global delegated handlers for [data-explain] and single-tab [data-open-stage]
 document.addEventListener('click', (ev) => {
+  const stageEl = ev.target?.closest?.('[data-open-stage]');
+  if (stageEl) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const url = stageEl.getAttribute('data-open-stage') || stageEl.getAttribute('href') || '/director/?domain=online_trading';
+    openVoiceStageSingleTab(url);
+    return;
+  }
   const explainEl = ev.target?.closest?.('[data-explain]');
   if (!explainEl) return;
   ev.preventDefault();
@@ -1304,7 +1448,10 @@ fetch('/api/tutor/status').then((r) => r.json()).then((st) => {
     pill.className = `pill ${st.online ? 'ok' : 'warn'}`;
   }
   const openLink = document.getElementById('tutorFullStageLink');
-  if (openLink) openLink.href = `${tutorDirectorUrl}/?domain=online_trading`;
+  if (openLink) {
+    openLink.href = '/director/?domain=online_trading';
+    openLink.setAttribute('data-open-stage', '/director/?domain=online_trading');
+  }
 }).catch(() => {});
 
 updateStrategyVisibility();
