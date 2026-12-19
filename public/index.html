@@ -217,6 +217,22 @@
     .chart-stage svg { display: block; width: 100%; height: auto; user-select: none; cursor: crosshair; }
     .chart-legend { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 11px; color: var(--muted); margin-top: 6px; }
     .legend-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+    .shot-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+    .shot-tray { background: #0e172a; border: 1px solid rgba(56,189,248,0.45); border-radius: 9px; padding: 8px 10px; display: none; flex-direction: column; gap: 7px; }
+    .shot-tray.active { display: flex; }
+    .shot-thumb-wrap { position: relative; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); background: #060b14; }
+    .shot-thumb-wrap img { display: block; width: 100%; max-height: 155px; object-fit: contain; cursor: zoom-in; }
+    .epistemic-pill-row { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; font-size: 10px; font-family: var(--mono); }
+    .ep-pill { padding: 2px 6px; border-radius: 999px; font-weight: 700; }
+    .ep-pill.abox { background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4); }
+    .ep-pill.tbox { background: rgba(34,197,94,0.16); color: #86efac; border: 1px solid rgba(34,197,94,0.4); }
+    .ep-pill.gap { background: rgba(167,139,250,0.2); color: #ddd6fe; border: 1px solid rgba(167,139,250,0.5); }
+    .admin-tbox-box { background: #10172a; border: 1px solid rgba(167,139,250,0.45); border-radius: 9px; padding: 9px 10px; font-size: 11.5px; display: flex; flex-direction: column; gap: 6px; }
+    .admin-tbox-box input, .admin-tbox-box textarea, .admin-tbox-box select { width: 100%; background: #08101e; border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 5px 7px; font-size: 11.5px; }
+    #snipOverlay { position: fixed; inset: 0; background: rgba(4,9,18,0.45); z-index: 9999; display: none; cursor: crosshair; user-select: none; }
+    #snipOverlay.active { display: block; }
+    #snipBanner { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); background: #0f172a; border: 1px solid var(--accent); color: #e2e8f0; padding: 8px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 30px rgba(0,0,0,0.55); pointer-events: none; }
+    #snipSelectionBox { position: fixed; border: 2px solid #38bdf8; background: rgba(56,189,248,0.16); box-shadow: 0 0 0 9999px rgba(4,9,18,0.35); display: none; pointer-events: none; }
   </style>
 </head>
 <body>
@@ -226,6 +242,8 @@
     <span class="sub">Paper &amp; Live Practice · Pre-Trade Risk Check · Personal Trading Rules · Docked Online Trading Guide</span>
   </div>
   <div class="status-pills">
+    <button id="btnHeaderSnapChart" class="btn sm" title="Snap candlestick chart into Trading Adapter">📸 Snap Chart</button>
+    <button id="btnHeaderSnipScreen" class="btn sm" title="Drag a box over any screen area to ask the Trading Adapter">✂️ Snip Area</button>
     <button id="btnToggleTutor" class="btn sm" style="border-color:rgba(56,189,248,0.55);color:#7dd3fc;">🎓 Trading Guide: ON</button>
     <span id="pillMode" class="pill ok">MODE: PAPER SANDBOX</span>
     <button id="btnToggleMode" class="btn sm">Arm LIVE Mode</button>
@@ -279,7 +297,8 @@
           <button type="button" class="chart-toggle on" data-overlay="levels">Plan Levels</button>
           <button type="button" class="chart-toggle on" data-overlay="volume">Volume</button>
           <button type="button" class="btn sm" id="btnSyncEntryToLast" title="Set Entry Price (or Strike) to latest candle close">↻ Sync Entry</button>
-          <button type="button" class="explain-btn" data-explain="What is VWAP (Volume-Weighted Average Price) Benchmark?">? Chart / Volume</button>
+          <button type="button" class="btn sm" id="btnChartSnapToGuide" title="Capture chart screenshot & ask Trading Guide">📸 Ask About Chart</button>
+          <button type="button" class="explain-btn" data-explain="What is OHLC Candlestick Bar Anatomy?">? Candles</button>
         </div>
       </div>
 
@@ -607,7 +626,7 @@
   <div class="tutor-header">
     <div>
       <h2 class="tutor-title">🎓 Online Trading Guide</h2>
-      <div class="tutor-sub">4 Packs · 41 Concepts · 16 Formulas · 6 Rules (L3_GOLD)</div>
+      <div id="tutorGraphMeta" class="tutor-sub">5 Packs · 49 Concepts · 18 Formulas · 6 Rules (L3_GOLD TBox)</div>
     </div>
     <span id="tutorStatusPill" class="pill ok" style="font-size:10.5px;padding:3px 7px;">CONNECTING...</span>
   </div>
@@ -617,10 +636,33 @@
     <span style="color:#86efac;font-size:10.5px;font-weight:700;">🛡️ Understanding Only</span>
   </div>
 
+  <div class="shot-bar">
+    <button type="button" id="btnTutorSnapChart" class="btn sm" style="flex:1;" title="Snap candlestick chart with live OHLCV & Plan levels">📸 Snap Chart</button>
+    <button type="button" id="btnTutorSnipArea" class="btn sm" style="flex:1;" title="Drag a box on the trading screen to snip & ask">✂️ Snip Area</button>
+    <button type="button" id="btnTutorUploadShot" class="btn sm" style="flex:1;" title="Upload or Ctrl+V paste a screenshot (e.g. ThinkOrSwim)">📋 Upload / Paste</button>
+    <input type="file" id="shotUploadInput" accept="image/*" style="display:none;" />
+  </div>
+
+  <div id="tutorShotTray" class="shot-tray" aria-label="Captured screenshot context">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+      <span id="shotTitleLabel" style="font-weight:800;font-size:11.5px;color:#7dd3fc;">📸 Captured Screenshot</span>
+      <button type="button" id="btnClearShot" class="btn sm" style="padding:2px 7px;font-size:10.5px;">✕ Clear</button>
+    </div>
+    <div class="shot-thumb-wrap">
+      <img id="shotPreviewImg" alt="Captured trading screen snapshot" title="Click to open full-size preview" />
+    </div>
+    <div class="epistemic-pill-row" id="shotEpistemicRow">
+      <span class="ep-pill abox">📦 ABox Info: Transient (Not Stored in Adapter)</span>
+      <span class="ep-pill tbox">📘 Closed-World TBox Query</span>
+    </div>
+    <div id="shotAboxSummary" class="muted mono" style="font-size:10.5px;line-height:1.45;"></div>
+    <div id="shotConceptChips" class="tutor-chips"></div>
+  </div>
+
   <button type="button" id="btnExplainCurrentScreen" class="btn sm primary" style="width:100%;">🧭 Explain Everything On This Screen</button>
 
   <form id="tutorForm" class="tutor-form">
-    <input id="tutorInput" type="text" placeholder="Ask about ANY word, number, or warning on screen..." autocomplete="off" />
+    <input id="tutorInput" type="text" placeholder="Ask about your screenshot or any term on screen..." autocomplete="off" />
     <button type="submit" id="btnAskTutor" class="btn sm primary">Ask</button>
   </form>
 
@@ -631,12 +673,32 @@
 
   <div id="tutorAnswerBox">
     <div class="callout" style="border-left-color:var(--accent);margin-bottom:6px;">
-      <b>Don't understand something on the left?</b><br/>
-      Click <b>🧭 Explain Everything On This Screen</b> above, click any <b>?</b> button beside a field or warning, or type any question (like <i>"What is DTE?"</i> or <i>"Why is my trade blocked?"</i>).
+      <b>Snap &amp; Ask (Closed-World TBox Query):</b><br/>
+      Click <b>📸 Snap Chart</b> or <b>✂️ Snip Area</b> (or paste <code>Ctrl+V</code> from another broker) to pin a screenshot here and ask questions about what you see — with <b>🔊 Listen Here</b> neural voice.
     </div>
     <a id="tutorFullStageLink" class="btn sm" style="display:block;text-align:center;" href="/director/?domain=online_trading" data-open-stage="/director/?domain=online_trading">🎬 Open Full Animated Voice Stage ↗</a>
   </div>
+
+  <div id="adminTboxBox" class="admin-tbox-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+      <span style="font-weight:800;color:#ddd6fe;">🧠 Admin: Knowledge (TBox) vs. Info (ABox)</span>
+      <div style="display:flex;gap:4px;">
+        <button type="button" id="btnInspectTboxGraph" class="btn sm" style="padding:2px 7px;font-size:10px;">🗺️ Graph</button>
+        <button type="button" id="btnToggleAdminTboxForm" class="btn sm" style="padding:2px 7px;font-size:10px;">+ Propose TBox</button>
+      </div>
+    </div>
+    <div id="adminTboxStatus" class="muted" style="font-size:11px;line-height:1.4;">
+      <b>Strict Epistemic Rule:</b> Live prices &amp; screenshots are transient <b>Information (ABox)</b> — NEVER stored in the Adapter. Only approved universal <b>Knowledge (TBox)</b> enters the Adapter Graph.
+    </div>
+    <div id="adminTboxProposalHost"></div>
+    <div id="adminTboxGraphViewer" style="display:none;max-height:200px;overflow:auto;border-top:1px solid var(--border);padding-top:6px;font-size:11px;"></div>
+  </div>
 </aside>
+</div>
+
+<div id="snipOverlay" role="dialog" aria-label="Drag to snip an area of the trading screen">
+  <div id="snipBanner">✂️ Drag a box over any part of the trading screen to capture &amp; ask · Press Esc to cancel</div>
+  <div id="snipSelectionBox"></div>
 </div>
 
 <div id="toast" class="toast"></div>

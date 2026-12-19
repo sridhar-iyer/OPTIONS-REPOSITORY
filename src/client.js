@@ -1264,6 +1264,12 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
 
     const snap = getActiveScreenSnapshot();
     const screenTagHtml = `<div class="muted mono" style="font-size:10.5px;margin-bottom:4px;">📍 Active Screen: ${escHtml(snap.sym)} · ${escHtml(snap.meta.label)} (${escHtml(snap.mode)}${snap.verdictStatus ? ` · ${escHtml(snap.verdictStatus)}` : ''})</div>`;
+    const shotGroundHtml = activeScreenshotCtx
+      ? `<div class="callout" style="border-left-color:#f59e0b;font-size:11.5px;margin-bottom:6px;">
+           <b>📸 Grounded on Your Screenshot</b> <span class="muted">(ABox Info — transient, NOT stored in Adapter TBox)</span><br/>
+           <span class="mono" style="font-size:10.5px;color:#cbd5e1;">${escHtml(activeScreenshotCtx.aboxLine)}</span>
+         </div>`
+      : '';
 
     const ag = story.advisory_guardrail || {};
     const shieldHtml = ag.advice_seeking_detected
@@ -1303,6 +1309,7 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
 
     box.innerHTML = `
       ${screenTagHtml}
+      ${shotGroundHtml}
       ${shieldHtml}
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-top:4px;">
         <div style="font-weight:800;font-size:13.5px;color:#f8fafc;">${escHtml(story.title || 'Online Trading Clarification')}</div>
@@ -1332,6 +1339,7 @@ async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = t
     box.querySelectorAll('[data-pick-proof]').forEach((btn) => {
       btn.addEventListener('click', () => askTradingTutor(q, { selectedProofId: btn.dataset.pickProof, openSidebar: true }));
     });
+    evaluateOutOfWorldTboxGap(q, story);
   } catch (err) {
     box.innerHTML = `<div class="callout bad"><b>Connection Error:</b> ${escHtml(err?.message || err)}</div>`;
   }
@@ -1888,8 +1896,753 @@ fetch('/api/tutor/status').then((r) => r.json()).then((st) => {
   }
 }).catch(() => {});
 
+// ---------------------------------------------------------------------------
+// Screenshot Snap / Snip / Paste + Strict Knowledge (TBox) vs. Info (ABox)
+// ---------------------------------------------------------------------------
+let activeScreenshotCtx = null;
+let liveTboxGraph = null;
+let adminTboxFormVisible = false;
+
+const OPEN_WORLD_TBOX_TEMPLATES = [
+  {
+    match: /\b(?:rsi|relative\s+strength\s+index)\b/i,
+    concept: {
+      key: 'relative_strength_index_rsi',
+      name: 'Relative Strength Index (RSI)',
+      aliases: ['RSI', 'RSI 14', 'Relative Strength Index', 'Overbought Oversold Oscillator'],
+      description: 'Bounded 0-to-100 momentum oscillator measuring the speed and magnitude of recent price gains relative to recent losses over a rolling window (commonly 14 periods).',
+      genus: 'Bounded Price-Momentum Oscillator Indicator',
+      differentia: 'normalizes the ratio of average upward closes to average downward closes onto a 0-to-100 scale to characterize momentum regimes and divergence without guaranteeing reversals',
+      canonical: 'Relative Strength Index (RSI) scales average recent gains against average recent losses from 0 to 100; readings above 70 or below 30 reflect strong momentum extremes rather than automatic turning points.',
+      invariants: ['In strong sustained trends, RSI can stay above 70 or below 30 for extended periods; extreme readings alone do not guarantee an immediate reversal.'],
+    },
+    edges: [{
+      dst: 'simple_moving_average_sma',
+      relation: 'CONTRASTS_WITH',
+      rationale: 'SMA tracks price trend level directly, whereas RSI normalizes momentum speed onto a bounded 0-to-100 oscillator scale.',
+    }],
+  },
+  {
+    match: /\b(?:macd|moving\s+average\s+convergence)\b/i,
+    concept: {
+      key: 'macd_momentum_convergence',
+      name: 'MACD (Moving Average Convergence Divergence)',
+      aliases: ['MACD', 'MACD Histogram', 'MACD Signal Line', 'Moving Average Convergence Divergence'],
+      description: 'Trend-following momentum indicator computing the spread between a fast and slow exponential moving average (typically 12 and 26 periods) plus a 9-period signal line and histogram.',
+      genus: 'Dual-EMA Trend-Momentum Oscillator',
+      differentia: 'plots the difference between fast and slow exponential moving averages against its own smoothed signal line so histogram expansion or contraction tracks shifting trend momentum with lag',
+      canonical: 'MACD measures the gap between a fast and slow exponential moving average alongside a signal line and histogram to visualize accelerating or fading trend momentum.',
+      invariants: ['Because MACD is derived from moving averages of past closes, crossovers lag price turns and whipsaw during flat sideways ranges.'],
+    },
+    edges: [{
+      dst: 'moving_average_crossover_regime',
+      relation: 'REFINES',
+      rationale: 'MACD measures the continuous spread and rate of change between two moving averages rather than only discrete crossover points.',
+    }],
+  },
+  {
+    match: /\b(?:bollinger|bb\s*squeeze|volatility\s*bands?)\b/i,
+    concept: {
+      key: 'bollinger_bands_volatility_envelope',
+      name: 'Bollinger Bands Volatility Envelope',
+      aliases: ['Bollinger Bands', 'BB Squeeze', 'Upper Lower Volatility Band'],
+      description: 'Statistical price envelope plotting an N-period simple moving average flanked by upper and lower bands set K standard deviations away to visualize expanding or contracting realized volatility.',
+      genus: 'Standard-Deviation Volatility Envelope Indicator',
+      differentia: 'wraps symmetric standard-deviation bands around a central moving average so band width widens during high volatility and contracts during low-volatility squeezes',
+      canonical: 'Bollinger Bands plot a central moving average with upper and lower standard-deviation bands that expand as volatility rises and tighten during quiet consolidations.',
+      invariants: ['Price touching an upper or lower Bollinger Band measures statistical dispersion relative to recent history, not a guaranteed reversal signal.'],
+    },
+    edges: [{
+      dst: 'simple_moving_average_sma',
+      relation: 'REFINES',
+      rationale: 'Bollinger Bands add dynamic standard-deviation volatility envelopes directly around a central Simple Moving Average.',
+    }],
+  },
+  {
+    match: /\b(?:atr|average\s+true\s+range)\b/i,
+    concept: {
+      key: 'average_true_range_atr',
+      name: 'Average True Range (ATR)',
+      aliases: ['ATR', 'Average True Range', 'True Range Volatility'],
+      description: 'Non-directional realized volatility metric averaging the greatest of high-minus-low, high-minus-prior-close, or low-minus-prior-close over N bars including overnight gaps.',
+      genus: 'Gap-Adjusted Realized Volatility Metric',
+      differentia: 'incorporates overnight price gaps alongside intraday high-low range into a rolling average dollar move, measuring volatility magnitude without indicating direction',
+      canonical: 'Average True Range (ATR) quantifies average bar-to-bar price movement including overnight gaps, helping traders scale stop distances to normal noise without predicting direction.',
+      invariants: ['ATR measures only volatility magnitude, never bullish or bearish direction; higher ATR implies wider typical swings and smaller share size for a fixed dollar risk budget.'],
+    },
+    edges: [{
+      dst: 'position_sizing_risk',
+      relation: 'INFLUENCES',
+      rationale: 'Wider realized ATR volatility implies wider noise-adjusted stop distances, which proportionally reduces share count under a fixed risk budget.',
+    }],
+  },
+  {
+    match: /\b(?:fibonacci|fib\s+retracement)\b/i,
+    concept: {
+      key: 'fibonacci_retracement_levels',
+      name: 'Fibonacci Retracement Levels',
+      aliases: ['Fibonacci', 'Fib Retracement', '38.2 50 61.8 Retracement'],
+      description: 'Horizontal reference ratios (commonly 38.2%, 50%, and 61.8%) drawn between a prior swing high and swing low to map proportional pullback depths on a price chart.',
+      genus: 'Proportional Swing-Pullback Reference Grid',
+      differentia: 'subdivides a prior directional price swing into fixed fractional pullback ratios used as visual reference zones rather than physical barriers',
+      canonical: 'Fibonacci Retracement Levels divide a prior price swing into proportional pullback percentages (such as 38.2%, 50%, and 61.8%) to frame potential support or resistance reference zones.',
+      invariants: ['Retracement ratios have no intrinsic causal force; their utility depends entirely on broader market liquidity and strict pre-defined invalidation risk controls.'],
+    },
+    edges: [{
+      dst: 'support_resistance_invalidation_levels',
+      relation: 'RELATES_TO',
+      rationale: 'Fibonacci retracement ratios are commonly overlaid alongside historical support and resistance zones to frame pullback depth.',
+    }],
+  },
+  {
+    match: /\b(?:gex|gamma\s+exposure|dealer\s+gamma)\b/i,
+    concept: {
+      key: 'dealer_gamma_exposure_gex',
+      name: 'Dealer Gamma Exposure (GEX)',
+      aliases: ['GEX', 'Gamma Exposure', 'Dealer Gamma', 'Positive Negative Gamma'],
+      description: 'Aggregate estimate of options market-makers\' delta-hedging sensitivity across strikes, illustrating how dealer hedging flows can dampen volatility in positive-gamma regimes or amplify swings in negative-gamma regimes.',
+      genus: 'Options Market-Microstructure Hedging Flow Metric',
+      differentia: 'aggregates open-interest gamma across strikes under assumed dealer positioning to distinguish volatility-suppressing mean-reversion flows from volatility-amplifying trend flows',
+      canonical: 'Dealer Gamma Exposure (GEX) estimates how options market-makers hedge delta as spot price moves, where positive gamma tends to dampen intraday swings and negative gamma tends to amplify them.',
+      invariants: ['Public GEX estimates rely on imperfect assumptions about whether open interest is dealer-long or dealer-short and can shift rapidly near option expirations.'],
+    },
+    edges: [{
+      dst: 'delta_gamma_sensitivity',
+      relation: 'REFINES',
+      rationale: 'Dealer Gamma Exposure aggregates single-contract gamma sensitivity across the entire option chain to study market-wide hedging flows.',
+    }],
+  },
+];
+
+async function refreshLiveTboxGraph() {
+  try {
+    const resp = await fetch('/api/tutor/graph');
+    if (!resp.ok) return;
+    const g = await resp.json();
+    if (!g || !Array.isArray(g.concepts)) return;
+    liveTboxGraph = g;
+    const metaEl = document.getElementById('tutorGraphMeta');
+    const c = g.counts || {};
+    if (metaEl) {
+      metaEl.textContent = `${c.packs || 5} Packs · ${c.concepts || g.concepts.length} Concepts · ${c.formulas || 18} Formulas · ${c.edges || 0} Edges (L3_GOLD TBox)`;
+    }
+    const btnInspect = document.getElementById('btnInspectTboxGraph');
+    if (btnInspect) btnInspect.textContent = `🗺️ Graph (${c.concepts || g.concepts.length})`;
+  } catch { /* non-fatal */ }
+}
+
+function analyzeVisibleCandlesSlice(candles, sma20, sma50, startIdx, endIdx) {
+  if (!Array.isArray(candles) || !candles.length) {
+    return { aboxFacts: ['No candlestick bars loaded yet'], conceptTopics: [] };
+  }
+  const s = Math.max(0, startIdx);
+  const e = Math.min(candles.length - 1, endIdx);
+  const slice = candles.slice(s, e + 1);
+  if (!slice.length) return { aboxFacts: [], conceptTopics: [] };
+
+  const last = slice[slice.length - 1];
+  const prev = slice.length > 1 ? slice[slice.length - 2] : null;
+  const hi = Math.max(...slice.map((b) => b.h));
+  const lo = Math.min(...slice.map((b) => b.l));
+  const avgVol = slice.reduce((acc, b) => acc + (b.v || 0), 0) / Math.max(1, slice.length);
+  const lastSma20 = sma20[e];
+  const lastSma50 = sma50[e];
+
+  const aboxFacts = [
+    `${candleData?.symbol || 'SYM'} (${candleData?.range?.toUpperCase() || '3M'}, ${slice.length} bars: ${slice[0].date} → ${last.date})`,
+    `Latest Bar: O $${last.o.toFixed(2)} · H $${last.h.toFixed(2)} · L $${last.l.toFixed(2)} · C $${last.c.toFixed(2)} · Range $${lo.toFixed(2)}–$${hi.toFixed(2)}`,
+  ];
+
+  const conceptTopics = [
+    { label: 'OHLC Candle Anatomy', query: 'What is OHLC Candlestick Bar Anatomy?' },
+  ];
+
+  // Detect real candlestick morphology on the latest visible bar
+  const fullRange = Math.max(0.0001, last.h - last.l);
+  const body = Math.abs(last.c - last.o);
+  const bodyRatio = body / fullRange;
+  const upperWick = last.h - Math.max(last.o, last.c);
+  const lowerWick = Math.min(last.o, last.c) - last.l;
+  const shapes = [];
+  if (bodyRatio <= 0.14) shapes.push('Doji (indecision)');
+  else if (lowerWick >= body * 1.9 && upperWick <= fullRange * 0.25) shapes.push('Hammer / Long Lower Wick');
+  else if (upperWick >= body * 1.9 && lowerWick <= fullRange * 0.25) shapes.push('Shooting Star / Long Upper Wick');
+  if (prev) {
+    const prevBear = prev.c < prev.o;
+    const prevBull = prev.c > prev.o;
+    if (prevBear && last.c > last.o && last.c >= prev.o && last.o <= prev.c) shapes.push('Bullish Engulfing');
+    if (prevBull && last.c < last.o && last.o >= prev.c && last.c <= prev.o) shapes.push('Bearish Engulfing');
+  }
+  if (shapes.length) {
+    aboxFacts.push(`Visible Bar Shape: ${shapes.join(', ')}`);
+    conceptTopics.push({ label: shapes[0], query: 'What are Candlestick Indecision and Reversal Patterns (Doji, Hammer, Engulfing)?' });
+  } else {
+    conceptTopics.push({ label: 'Candle Patterns', query: 'What are Candlestick Indecision and Reversal Patterns?' });
+  }
+
+  if (lastSma20 != null) {
+    const rel20 = last.c >= lastSma20 ? 'above' : 'below';
+    aboxFacts.push(`Price is ${rel20} SMA 20 ($${lastSma20.toFixed(2)})${lastSma50 != null ? ` & ${last.c >= lastSma50 ? 'above' : 'below'} SMA 50 ($${lastSma50.toFixed(2)})` : ''}`);
+    conceptTopics.push({ label: 'SMA 20 & SMA 50', query: 'Explain Simple Moving Averages (SMA 20 and SMA 50)' });
+    if (lastSma50 != null) {
+      conceptTopics.push({ label: 'SMA Crossovers', query: 'What are Moving Average Crossover Regimes?' });
+    }
+  }
+  if (avgVol > 0 && last.v > avgVol * 1.45) {
+    aboxFacts.push(`Volume Spike: ${formatCompactVol(last.v)} (${(last.v / avgVol).toFixed(1)}× slice avg)`);
+  }
+  if (candleOverlays.volume) {
+    conceptTopics.push({ label: 'Volume Confirmation', query: 'What is Volume Histogram Confirmation and Climax Spikes?' });
+  }
+  if (candleOverlays.levels && readPlanPriceLevels().length) {
+    const lvStr = readPlanPriceLevels().map((l) => `${l.label} $${l.price.toFixed(2)}`).join(' · ');
+    aboxFacts.push(`Plan Levels: ${lvStr}`);
+    conceptTopics.push({ label: 'Risk/Reward Box', query: 'What is Visual Risk-to-Reward Box Geometry on a chart?' });
+  }
+  conceptTopics.push({ label: 'Support & Resistance', query: 'What are Support, Resistance and Price Invalidation Levels?' });
+  return { aboxFacts, conceptTopics };
+}
+
+async function renderChartSvgToPngDataUrl(cropFracX1 = 0, cropFracX2 = 1) {
+  const svg = document.getElementById('candleChartSvg');
+  if (!svg) return '';
+  const clone = svg.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('width', '920');
+  clone.setAttribute('height', '310');
+  // Remove hidden crosshair from exported snapshot
+  const ch = clone.querySelector('#candleCrosshair');
+  if (ch) ch.remove();
+  const xml = new XMLSerializer().serializeToString(clone);
+  const svgBlob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+  const blobUrl = URL.createObjectURL(svgBlob);
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const f1 = Math.max(0, Math.min(0.95, cropFracX1));
+        const f2 = Math.max(f1 + 0.05, Math.min(1, cropFracX2));
+        const sx = Math.round(f1 * 920);
+        const sw = Math.max(120, Math.round((f2 - f1) * 920));
+        const headerH = 34;
+        const canvas = document.createElement('canvas');
+        canvas.width = sw;
+        canvas.height = 310 + headerH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#09101d';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, canvas.width, headerH);
+        ctx.fillStyle = '#7dd3fc';
+        ctx.font = 'bold 13px ui-monospace, monospace';
+        const sym = candleData?.symbol || document.getElementById('f_symbol')?.value || 'AAPL';
+        const px = candleData?.regularMarketPrice ? `$${Number(candleData.regularMarketPrice).toFixed(2)}` : '';
+        ctx.fillText(`NEEV TRADE LAB · ${sym} ${px} · ${(candleRange || '3mo').toUpperCase()} SNAPSHOT`, 10, 22);
+        ctx.drawImage(img, sx, 0, sw, 310, 0, headerH, sw, 310);
+        URL.revokeObjectURL(blobUrl);
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        URL.revokeObjectURL(blobUrl);
+        resolve('');
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(blobUrl);
+      resolve('');
+    };
+    img.src = blobUrl;
+  });
+}
+
+function renderScreenCardSnapshotPng(title, lines) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = Math.max(150, 56 + lines.length * 22);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#0b1220';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(3, 3, canvas.width - 6, 34);
+  ctx.fillStyle = '#7dd3fc';
+  ctx.font = 'bold 13px ui-monospace, monospace';
+  ctx.fillText(title.slice(0, 66), 12, 24);
+  ctx.font = '12px ui-monospace, monospace';
+  lines.slice(0, 12).forEach((line, i) => {
+    ctx.fillStyle = i === 0 ? '#f8fafc' : '#cbd5e1';
+    ctx.fillText(String(line).slice(0, 76), 12, 56 + i * 21);
+  });
+  return canvas.toDataURL('image/png');
+}
+
+function attachScreenshotContext({ title, dataUrl, aboxFacts, conceptTopics, isExternal = false }) {
+  activeScreenshotCtx = {
+    title,
+    dataUrl,
+    aboxFacts: aboxFacts || [],
+    aboxLine: (aboxFacts || []).join(' | '),
+    conceptTopics: conceptTopics || [],
+    isExternal,
+    capturedAt: new Date().toISOString(),
+  };
+
+  if (!tutorOpen) setTutorOpen(true);
+
+  const tray = document.getElementById('tutorShotTray');
+  const titleEl = document.getElementById('shotTitleLabel');
+  const imgEl = document.getElementById('shotPreviewImg');
+  const epRow = document.getElementById('shotEpistemicRow');
+  const aboxEl = document.getElementById('shotAboxSummary');
+  const chipsEl = document.getElementById('shotConceptChips');
+
+  if (tray) tray.classList.add('active');
+  if (titleEl) titleEl.textContent = title;
+  if (imgEl && dataUrl) {
+    imgEl.src = dataUrl;
+    imgEl.onclick = () => {
+      const w = window.open('', 'neev_shot_preview');
+      if (w) {
+        w.document.title = title;
+        w.document.body.style.cssText = 'margin:0;background:#09101d;display:flex;align-items:center;justify-content:center;min-height:100vh;';
+        w.document.body.innerHTML = `<img src="${dataUrl}" style="max-width:96vw;max-height:94vh;border:1px solid #334155;border-radius:8px;" />`;
+      }
+    };
+  }
+  if (epRow) {
+    epRow.innerHTML = isExternal
+      ? `<span class="ep-pill abox">📦 ABox Info: External Image (Transient)</span><span class="ep-pill gap">🌐 Open-World TBox Gap Check Active</span>`
+      : `<span class="ep-pill abox">📦 ABox Info: Transient (NOT Stored in Adapter)</span><span class="ep-pill tbox">📘 Closed-World TBox Query</span>`;
+  }
+  if (aboxEl) {
+    aboxEl.innerHTML = (aboxFacts || []).map((f) => `• ${escHtml(f)}`).join('<br/>');
+  }
+  if (chipsEl) {
+    chipsEl.innerHTML = (conceptTopics || []).map((t) =>
+      `<button type="button" class="tutor-chip" data-explain="${escHtml(t.query)}">${escHtml(t.label)}</button>`
+    ).join('');
+  }
+
+  const adminSt = document.getElementById('adminTboxStatus');
+  if (adminSt) {
+    const totalC = liveTboxGraph?.counts?.concepts || 49;
+    adminSt.innerHTML = isExternal
+      ? `<b>🌐 Open-World External Screenshot:</b> Ask about any indicator or term you see (e.g. <i>"What is RSI?"</i>, <i>"Bollinger Bands"</i>, <i>"MACD"</i>, <i>"ATR"</i>). If it is outside our ${totalC}-concept Closed World, I will propose a <b>Universal TBox Concept</b> for your Admin approval.`
+      : `<b>✅ Closed-World Query (ABox → TBox):</b> All UI elements in this in-app screenshot map to the Adapter's ${totalC}-concept TBox. Ephemeral prices/dates stay transient in ABox only — <b>zero writes to Adapter Knowledge Graph</b>.`;
+  }
+  const inputEl = document.getElementById('tutorInput');
+  if (inputEl) {
+    inputEl.placeholder = isExternal
+      ? 'Ask about any indicator or term in your external screenshot...'
+      : 'Ask about this screenshot (e.g. "What do these wicks & SMA 20 mean?")...';
+    inputEl.focus();
+  }
+}
+
+function clearScreenshotContext() {
+  activeScreenshotCtx = null;
+  const tray = document.getElementById('tutorShotTray');
+  if (tray) tray.classList.remove('active');
+}
+
+async function snapChartToGuide() {
+  if (!candleData?.candles?.length) {
+    toast('Candlestick chart is still loading...');
+    return;
+  }
+  const dataUrl = await renderChartSvgToPngDataUrl(0, 1);
+  const analysis = analyzeVisibleCandlesSlice(
+    candleData.candles,
+    candleSma20,
+    candleSma50,
+    0,
+    candleData.candles.length - 1,
+  );
+  attachScreenshotContext({
+    title: `📸 ${candleData.symbol} (${candleRange.toUpperCase()}) Candlestick Snapshot`,
+    dataUrl,
+    aboxFacts: analysis.aboxFacts,
+    conceptTopics: analysis.conceptTopics,
+    isExternal: false,
+  });
+  toast(`Captured ${candleData.symbol} candlestick chart into Online Trading Guide.`);
+}
+
+function startScreenSnipMode() {
+  const overlay = document.getElementById('snipOverlay');
+  const boxEl = document.getElementById('snipSelectionBox');
+  if (!overlay || !boxEl) return;
+
+  overlay.classList.add('active');
+  boxEl.style.display = 'none';
+  let startX = 0;
+  let startY = 0;
+  let dragging = false;
+
+  const cleanup = () => {
+    overlay.classList.remove('active');
+    boxEl.style.display = 'none';
+    overlay.onmousedown = null;
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    window.removeEventListener('keydown', onKey);
+  };
+
+  const onKey = (ev) => { if (ev.key === 'Escape') cleanup(); };
+  const onMove = (ev) => {
+    if (!dragging) return;
+    const x = Math.min(startX, ev.clientX);
+    const y = Math.min(startY, ev.clientY);
+    const w = Math.abs(ev.clientX - startX);
+    const h = Math.abs(ev.clientY - startY);
+    boxEl.style.display = 'block';
+    boxEl.style.left = `${x}px`;
+    boxEl.style.top = `${y}px`;
+    boxEl.style.width = `${w}px`;
+    boxEl.style.height = `${h}px`;
+  };
+
+  const onUp = async (ev) => {
+    if (!dragging) return;
+    dragging = false;
+    const selRect = {
+      left: Math.min(startX, ev.clientX),
+      top: Math.min(startY, ev.clientY),
+      right: Math.max(startX, ev.clientX),
+      bottom: Math.max(startY, ev.clientY),
+    };
+    const w = selRect.right - selRect.left;
+    const h = selRect.bottom - selRect.top;
+    cleanup();
+    if (w < 18 || h < 18) return;
+
+    const intersects = (r1, r2) => !(r2.left > r1.right || r2.right < r1.left || r2.top > r1.bottom || r2.bottom < r1.top);
+    const svgEl = document.getElementById('candleChartSvg');
+    const svgRect = svgEl?.getBoundingClientRect();
+
+    // Case 1: Snipped inside or overlapping the Candlestick Chart
+    if (svgRect && svgRect.width > 0 && intersects(selRect, svgRect) && candleData?.candles?.length) {
+      const f1 = Math.max(0, Math.min(0.95, (selRect.left - svgRect.left) / svgRect.width));
+      const f2 = Math.max(f1 + 0.05, Math.min(1, (selRect.right - svgRect.left) / svgRect.width));
+      const n = candleData.candles.length;
+      const startIdx = Math.max(0, Math.min(n - 1, Math.floor(f1 * n)));
+      const endIdx = Math.max(startIdx, Math.min(n - 1, Math.ceil(f2 * n) - 1));
+      const dataUrl = await renderChartSvgToPngDataUrl(f1, f2);
+      const analysis = analyzeVisibleCandlesSlice(candleData.candles, candleSma20, candleSma50, startIdx, endIdx);
+      attachScreenshotContext({
+        title: `✂️ Snipped ${candleData.symbol} Candles (${endIdx - startIdx + 1} bars)`,
+        dataUrl,
+        aboxFacts: analysis.aboxFacts,
+        conceptTopics: analysis.conceptTopics,
+        isExternal: false,
+      });
+      toast(`Snipped ${endIdx - startIdx + 1} candles on ${candleData.symbol} into Trading Guide.`);
+      return;
+    }
+
+    // Case 2: Snipped over Trade Plan, Pre-Trade Verdict, Blotter, Review Matrix, or Rules
+    const snap = getActiveScreenSnapshot();
+    const collectedTopics = [];
+    const seenQ = new Set();
+    const textLines = [`Screen: ${snap.sym} · ${snap.meta.label} · ${snap.mode}`];
+    document.querySelectorAll('main [data-explain]').forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && intersects(selRect, r)) {
+        const q = el.getAttribute('data-explain');
+        if (q && !seenQ.has(q)) {
+          seenQ.add(q);
+          const lbl = el.closest('label, .card, .quad, .chip, h2')?.textContent?.replace(/\?/g, '').trim().slice(0, 32) || q.slice(0, 28);
+          collectedTopics.push({ label: lbl, query: q });
+        }
+      }
+    });
+    document.querySelectorAll('main .metric-box, main .verdict-banner, main .quad, main .callout, main label.field').forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && intersects(selRect, r) && textLines.length < 10) {
+        const txt = el.textContent.replace(/\s+/g, ' ').trim();
+        if (txt) textLines.push(txt.slice(0, 74));
+      }
+    });
+    if (!collectedTopics.length) {
+      collectedTopics.push({ label: snap.meta.label, query: snap.meta.query });
+      collectedTopics.push({ label: 'Pre-Trade Check', query: 'What is Pre-Trade Plan Completeness Check?' });
+    }
+    const dataUrl = renderScreenCardSnapshotPng(`✂️ SNIPPED REGION · ${snap.sym} · ${snap.tabId.toUpperCase()}`, textLines);
+    attachScreenshotContext({
+      title: `✂️ Snipped Screen Region (${snap.sym})`,
+      dataUrl,
+      aboxFacts: textLines.slice(0, 5),
+      conceptTopics: collectedTopics.slice(0, 6),
+      isExternal: false,
+    });
+    toast('Snipped trading screen region into Online Trading Guide.');
+  };
+
+  overlay.onmousedown = (ev) => {
+    dragging = true;
+    startX = ev.clientX;
+    startY = ev.clientY;
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+  window.addEventListener('keydown', onKey);
+}
+
+function handleExternalScreenshotFile(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = String(reader.result || '');
+    attachScreenshotContext({
+      title: `📋 External Broker Screenshot (${file.name || 'Pasted Image'})`,
+      dataUrl,
+      aboxFacts: [
+        'External broker/chart image pasted or uploaded (Open-World input).',
+        'Ask about any indicator, metric, or term visible in this image (e.g., RSI, MACD, Bollinger Bands, ATR, GEX, Fibonacci).',
+      ],
+      conceptTopics: [
+        { label: 'What is RSI?', query: 'What is Relative Strength Index (RSI)?' },
+        { label: 'What is MACD?', query: 'What is MACD (Moving Average Convergence Divergence)?' },
+        { label: 'Bollinger Bands?', query: 'What are Bollinger Bands?' },
+        { label: 'What is ATR?', query: 'What is Average True Range (ATR)?' },
+        { label: 'Candlestick Anatomy', query: 'What is OHLC Candlestick Bar Anatomy?' },
+      ],
+      isExternal: true,
+    });
+    toast('Attached external screenshot! Ask about any term in it to check Closed-World vs. New TBox Knowledge.');
+  };
+  reader.readAsDataURL(file);
+}
+
+function isConceptInLiveTbox(key, name) {
+  if (!liveTboxGraph || !Array.isArray(liveTboxGraph.concepts)) return false;
+  const kLow = String(key || '').toLowerCase();
+  const nLow = String(name || '').toLowerCase();
+  return liveTboxGraph.concepts.some((c) =>
+    String(c.key || '').toLowerCase() === kLow ||
+    String(c.name || '').toLowerCase() === nLow
+  );
+}
+
+function renderAdminTboxProposalForm(prefill = null, reasonNote = '') {
+  const host = document.getElementById('adminTboxProposalHost');
+  if (!host) return;
+  const c = prefill?.concept || {};
+  const e = prefill?.edges?.[0] || {};
+  const existingKeys = (liveTboxGraph?.concepts || []).map((x) => x.key).sort();
+  const dstOptions = existingKeys.map((k) => `<option value="${escHtml(k)}" ${k === e.dst ? 'selected' : ''}>${escHtml(k)}</option>`).join('');
+
+  host.innerHTML = `
+    <div style="margin-top:6px;padding-top:7px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:5px;">
+      ${reasonNote ? `<div style="color:#ddd6fe;font-weight:700;font-size:11px;">✨ ${escHtml(reasonNote)}</div>` : ''}
+      <div class="muted" style="font-size:10.5px;">Admin Review: Verify this is timeless <b>Universal Knowledge (TBox)</b> — NO live ticker quotes, dates, or buy/sell advice.</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+        <input id="tbox_key" placeholder="snake_case_key" value="${escHtml(c.key || '')}" />
+        <input id="tbox_name" placeholder="Universal Concept Name" value="${escHtml(c.name || '')}" />
+      </div>
+      <input id="tbox_aliases" placeholder="Aliases (comma-separated)" value="${escHtml((c.aliases || []).join(', '))}" />
+      <input id="tbox_genus" placeholder="Genus (category, e.g. Volatility Envelope Indicator)" value="${escHtml(c.genus || '')}" />
+      <textarea id="tbox_differentia" rows="2" placeholder="Differentia (what distinguishes this concept)">${escHtml(c.differentia || '')}</textarea>
+      <textarea id="tbox_canonical" rows="2" placeholder="Canonical universal definition (timeless, Understanding Only)">${escHtml(c.canonical || '')}</textarea>
+      <input id="tbox_invariant" placeholder="Universal Invariant / Boundary condition" value="${escHtml((c.invariants || [])[0] || '')}" />
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+        <select id="tbox_edge_rel">
+          <option value="REFINES" ${e.relation === 'REFINES' ? 'selected' : ''}>REFINES</option>
+          <option value="CONTRASTS_WITH" ${e.relation === 'CONTRASTS_WITH' ? 'selected' : ''}>CONTRASTS_WITH</option>
+          <option value="RELATES_TO" ${e.relation === 'RELATES_TO' ? 'selected' : ''}>RELATES_TO</option>
+          <option value="INFLUENCES" ${e.relation === 'INFLUENCES' ? 'selected' : ''}>INFLUENCES</option>
+          <option value="PREREQUISITE_OF" ${e.relation === 'PREREQUISITE_OF' ? 'selected' : ''}>PREREQUISITE_OF</option>
+        </select>
+        <select id="tbox_edge_dst">
+          <option value="">(Optional link to existing TBox node)</option>
+          ${dstOptions}
+        </select>
+      </div>
+      <input id="tbox_edge_rat" placeholder="Edge rationale (how it links conceptually)" value="${escHtml(e.rationale || '')}" />
+      <div style="display:flex;gap:6px;margin-top:2px;">
+        <button type="button" id="btnSubmitTboxIngest" class="btn sm good" style="flex:1;">✓ Approve &amp; Persist TBox Knowledge</button>
+        <button type="button" id="btnCancelTboxForm" class="btn sm">Cancel</button>
+      </div>
+      <div id="tboxIngestResult"></div>
+    </div>
+  `;
+
+  document.getElementById('btnCancelTboxForm')?.addEventListener('click', () => {
+    adminTboxFormVisible = false;
+    host.innerHTML = '';
+  });
+
+  document.getElementById('btnSubmitTboxIngest')?.addEventListener('click', async () => {
+    const resBox = document.getElementById('tboxIngestResult');
+    const key = document.getElementById('tbox_key')?.value.trim() || '';
+    const name = document.getElementById('tbox_name')?.value.trim() || '';
+    const aliases = (document.getElementById('tbox_aliases')?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const genus = document.getElementById('tbox_genus')?.value.trim() || '';
+    const differentia = document.getElementById('tbox_differentia')?.value.trim() || '';
+    const canonical = document.getElementById('tbox_canonical')?.value.trim() || '';
+    const inv = document.getElementById('tbox_invariant')?.value.trim() || '';
+    const edgeDst = document.getElementById('tbox_edge_dst')?.value.trim() || '';
+    const edgeRel = document.getElementById('tbox_edge_rel')?.value.trim() || 'RELATES_TO';
+    const edgeRat = document.getElementById('tbox_edge_rat')?.value.trim() || '';
+
+    const edges = edgeDst ? [{ src: key, dst: edgeDst, relation: edgeRel, rationale: edgeRat || `${name} connects conceptually to ${edgeDst}.` }] : [];
+    if (resBox) resBox.innerHTML = `<div class="muted">Validating Knowledge (TBox) vs. Info (ABox) + Spec v6.8 Guard...</div>`;
+
+    try {
+      const resp = await fetch('/api/tutor/graph/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          concept: {
+            key,
+            name,
+            aliases,
+            description: canonical || differentia,
+            genus,
+            differentia,
+            canonical,
+            invariants: inv ? [inv] : [],
+          },
+          edges,
+        }),
+      });
+      const out = await resp.json();
+      if (resp.ok && out.persisted) {
+        await refreshLiveTboxGraph();
+        if (resBox) {
+          resBox.innerHTML = `
+            <div class="callout" style="border-left-color:#22c55e;margin-top:4px;font-size:11px;">
+              <b>✅ Persisted to Adapter TBox Knowledge Graph!</b><br/>
+              Node <code>${escHtml(out.key)}</code> is now live (${out.graph_counts?.concepts || ''} concepts, ${out.graph_counts?.edges || ''} edges).
+              <div style="margin-top:6px;display:flex;gap:6px;">
+                <button type="button" class="btn sm primary" id="btnAskNewTboxNow">Ask About "${escHtml(out.name)}" Now</button>
+              </div>
+            </div>
+          `;
+          document.getElementById('btnAskNewTboxNow')?.addEventListener('click', () => {
+            askTradingTutor(`What is ${out.name}?`, { openSidebar: true });
+          });
+        }
+        toast(`Persisted universal TBox concept "${out.name}" to Adapter Knowledge Graph!`);
+      } else {
+        const reasons = Array.isArray(out.rejection_reasons) ? out.rejection_reasons : [out.error || `HTTP ${resp.status}`];
+        const clsTag = out.epistemic_class === 'ABOX_INFORMATION'
+          ? '🚫 REJECTED — Ephemeral ABox Information (NOT Universal Knowledge!)'
+          : (out.anti_directive_safe === false ? '🛡️ REJECTED — Violates Understanding-Only Anti-Directive Firewall' : '⚠️ Validation Failed');
+        if (resBox) {
+          resBox.innerHTML = `
+            <div class="callout bad" style="margin-top:4px;font-size:11px;">
+              <b>${escHtml(clsTag)}</b>
+              <ul style="margin:4px 0 0 16px;padding:0;">${reasons.map((r) => `<li>${escHtml(r)}</li>`).join('')}</ul>
+            </div>
+          `;
+        }
+      }
+    } catch (err) {
+      if (resBox) resBox.innerHTML = `<div class="callout bad">${escHtml(err?.message || err)}</div>`;
+    }
+  });
+}
+
+function evaluateOutOfWorldTboxGap(query, story) {
+  const adminSt = document.getElementById('adminTboxStatus');
+  const host = document.getElementById('adminTboxProposalHost');
+  const q = String(query || '').trim();
+  const totalC = liveTboxGraph?.counts?.concepts || 49;
+
+  // Check if the query mentions a known Open-World universal trading concept NOT yet in live TBox
+  for (const tpl of OPEN_WORLD_TBOX_TEMPLATES) {
+    if (tpl.match.test(q) && !isConceptInLiveTbox(tpl.concept.key, tpl.concept.name)) {
+      if (adminSt) {
+        adminSt.innerHTML = `<b style="color:#ddd6fe;">✨ Out-of-World TBox Gap Detected:</b> <code>${escHtml(tpl.concept.name)}</code> is NOT yet in the Adapter's ${totalC}-concept Closed World. Review the Universal TBox proposal below before persisting.`;
+      }
+      adminTboxFormVisible = true;
+      renderAdminTboxProposalForm(tpl, `NEW Universal Knowledge (TBox) spotted outside Closed World: ${tpl.concept.name}`);
+      return;
+    }
+  }
+
+  // Otherwise confirm Closed-World TBox hit (zero TBox writes!)
+  if (adminSt && !adminTboxFormVisible) {
+    const matchedTitle = story?.title || 'Closed-World TBox Concept';
+    adminSt.innerHTML = `<b>✅ Closed-World Query (ABox → TBox):</b> Answered from existing TBox (<i>${escHtml(matchedTitle)}</i> · ${totalC} concepts). Ephemeral screen info stays transient — <b>nothing written to Adapter Knowledge Graph</b>.`;
+  }
+  if (host && !adminTboxFormVisible) host.innerHTML = '';
+}
+
+function toggleTboxGraphViewer() {
+  const viewer = document.getElementById('adminTboxGraphViewer');
+  if (!viewer) return;
+  const open = viewer.style.display !== 'none';
+  if (open) {
+    viewer.style.display = 'none';
+    return;
+  }
+  viewer.style.display = 'block';
+  if (!liveTboxGraph || !Array.isArray(liveTboxGraph.concepts)) {
+    viewer.innerHTML = `<div class="muted">Loading live Adapter TBox Knowledge Graph...</div>`;
+    refreshLiveTboxGraph().then(() => { if (viewer.style.display !== 'none') renderTboxGraphViewerHtml(viewer); });
+    return;
+  }
+  renderTboxGraphViewerHtml(viewer);
+}
+
+function renderTboxGraphViewerHtml(viewer) {
+  const concepts = liveTboxGraph?.concepts || [];
+  const edges = liveTboxGraph?.edges || [];
+  const adminNodes = concepts.filter((c) => c.source_kind === 'admin_tbox_ingested');
+  const packNodes = concepts.filter((c) => c.source_kind !== 'admin_tbox_ingested');
+  viewer.innerHTML = `
+    <div style="font-weight:700;color:#86efac;margin-bottom:4px;">📘 Live TBox Knowledge Graph (${concepts.length} Concepts · ${edges.length} Edges · 0 Ephemeral ABox Rows)</div>
+    ${adminNodes.length ? `<div style="margin-bottom:6px;"><b style="color:#ddd6fe;">Admin-Persisted TBox (${adminNodes.length}):</b> ${adminNodes.map((c) => `<button type="button" class="tutor-chip" style="margin:2px;" data-explain="What is ${escHtml(c.name)}?">${escHtml(c.name)}</button>`).join('')}</div>` : ''}
+    <div class="muted" style="font-size:10.5px;margin-bottom:4px;"><b>L3_GOLD Pack Concepts (${packNodes.length}):</b></div>
+    <div class="tutor-chips">
+      ${packNodes.map((c) => `<button type="button" class="tutor-chip" data-explain="What is ${escHtml(c.name)}?">${escHtml(c.name)}</button>`).join('')}
+    </div>
+  `;
+}
+
+// Wire Screenshot & Admin TBox controls
+document.getElementById('btnHeaderSnapChart')?.addEventListener('click', snapChartToGuide);
+document.getElementById('btnChartSnapToGuide')?.addEventListener('click', snapChartToGuide);
+document.getElementById('btnTutorSnapChart')?.addEventListener('click', snapChartToGuide);
+document.getElementById('btnHeaderSnipScreen')?.addEventListener('click', startScreenSnipMode);
+document.getElementById('btnTutorSnipArea')?.addEventListener('click', startScreenSnipMode);
+document.getElementById('btnClearShot')?.addEventListener('click', clearScreenshotContext);
+document.getElementById('btnInspectTboxGraph')?.addEventListener('click', toggleTboxGraphViewer);
+document.getElementById('btnToggleAdminTboxForm')?.addEventListener('click', () => {
+  adminTboxFormVisible = !adminTboxFormVisible;
+  const host = document.getElementById('adminTboxProposalHost');
+  if (adminTboxFormVisible) renderAdminTboxProposalForm(null, 'Propose New Universal Knowledge (TBox) for Adapter Graph');
+  else if (host) host.innerHTML = '';
+});
+document.getElementById('btnTutorUploadShot')?.addEventListener('click', () => {
+  document.getElementById('shotUploadInput')?.click();
+});
+document.getElementById('shotUploadInput')?.addEventListener('change', (ev) => {
+  const f = ev.target?.files?.[0];
+  if (f) handleExternalScreenshotFile(f);
+  ev.target.value = '';
+});
+document.addEventListener('paste', (ev) => {
+  const items = ev.clipboardData?.items || [];
+  for (const item of items) {
+    if (item.type && item.type.startsWith('image/')) {
+      const f = item.getAsFile();
+      if (f) {
+        ev.preventDefault();
+        handleExternalScreenshotFile(f);
+        break;
+      }
+    }
+  }
+});
+
 updateStrategyVisibility();
 updateModeUI();
 refreshScoreboard();
 updateTutorScreenContext();
 loadCandlestickChart();
+refreshLiveTboxGraph();

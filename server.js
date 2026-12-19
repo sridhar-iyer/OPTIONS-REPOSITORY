@@ -1252,6 +1252,42 @@ app.post('/api/tutor/funnel', async (req, res) => {
   }
 });
 
+app.get('/api/tutor/graph', async (_req, res) => {
+  try {
+    const graph = await fetchDirectorJson(`/api/kb/graph?domain=${TUTOR_DOMAIN_ID}`, { timeoutMs: 12000 });
+    res.json(graph);
+  } catch (err) {
+    res.status(502).json({ error: `Adapter TBox Knowledge Graph unavailable: ${String(err?.message || err)}` });
+  }
+});
+
+app.post('/api/tutor/graph/ingest', async (req, res) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18000);
+  try {
+    const payload = {
+      domain_id: TUTOR_DOMAIN_ID,
+      concept: req.body?.concept || {},
+      edges: Array.isArray(req.body?.edges) ? req.body.edges : [],
+      overwrite: Boolean(req.body?.overwrite),
+    };
+    const upstream = await fetch(`${NEEV_DIRECTOR_URL}/api/kb/graph/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const text = await upstream.text();
+    let json;
+    try { json = JSON.parse(text); } catch { json = { error: text || `HTTP ${upstream.status}` }; }
+    res.status(upstream.status).json(json);
+  } catch (err) {
+    res.status(502).json({ error: `Adapter TBox ingestion failed: ${String(err?.message || err)}` });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 // Same-origin /director/ proxy so opening the Full Animated Voice Stage reuses ONE single browser tab cleanly
 const DIRECTOR_FETCH_SHIM = `<script>(function(){const orig=window.fetch.bind(window);window.fetch=function(input,init){if(typeof input==='string'&&(input.startsWith('/api/')||input.startsWith('/auth/'))){return orig('/director'+input,init);}return orig(input,init);};})();</script>`;
 
