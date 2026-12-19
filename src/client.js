@@ -427,7 +427,10 @@ function renderVerdict(plan, v) {
         <div class="verdict-title">${v.gateStatus} <span class="badge ${v.mode === 'LIVE' ? 'BLOCKED' : 'ALIGNED'}" style="vertical-align:middle;">${v.mode}</span></div>
         <div class="muted">Kleene K3: <b>${v.kleeneStatus}</b> · ${plan.symbol} (${plan.strategy.replaceAll('_', ' ')}) · Venue: <span class="mono">${v.brokerVenue}</span></div>
       </div>
-      <span class="badge ${v.gateStatus}">${v.kleeneStatus}</span>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="explain-btn" id="btnExplainVerdict" title="Clarify what this gate verdict & strategy mean">? Explain Screen</button>
+        <span class="badge ${v.gateStatus}">${v.kleeneStatus}</span>
+      </div>
     </div>
     <div class="metrics-grid">
       ${metricPairs.map(([k, val]) => `<div class="metric-box"><div class="k">${k}</div><div class="v">${val}</div></div>`).join('')}
@@ -446,6 +449,14 @@ function renderVerdict(plan, v) {
   if (btnAligned) btnAligned.addEventListener('click', () => logTrade(false));
   const btnOverride = document.getElementById('btnLogOverride');
   if (btnOverride) btnOverride.addEventListener('click', () => logTrade(true));
+  const btnExplainVerdict = document.getElementById('btnExplainVerdict');
+  if (btnExplainVerdict) {
+    btnExplainVerdict.addEventListener('click', () => {
+      const q = buildVerdictClarificationQuery(plan, v);
+      askTradingTutor(q, { openSidebar: true });
+    });
+  }
+  updateTutorScreenContext();
 }
 
 async function logTrade(overridden) {
@@ -657,10 +668,16 @@ function renderAutopsyDetail(trade, a) {
       </ul>
     </div>
     <div class="callout warn"><b>Toulmin Warrant:</b> ${a.toulminWarrant}<br/><b>Rebuttal:</b> ${a.toulminRebuttal}</div>
-    <button class="btn primary sm" id="btnAskDebrief">Run Socratic Debrief</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button class="btn primary sm" id="btnAskDebrief">Run Socratic Debrief</button>
+      <button type="button" class="explain-btn" id="btnExplainAutopsy">? Ask Online Trading Adapter</button>
+    </div>
     <div id="neevDebriefOutput" style="margin-top:10px;"></div>
   `;
   document.getElementById('btnAskDebrief').addEventListener('click', () => launchDebrief(trade));
+  document.getElementById('btnExplainAutopsy').addEventListener('click', () => {
+    askTradingTutor('What is Process vs. Outcome Separation in trading discipline?', { openSidebar: true });
+  });
 }
 
 async function launchDebrief(trade) {
@@ -806,6 +823,262 @@ async function refreshScoreboard() {
   }
 }
 
+// ===========================================================================
+// Docked Online Trading Knowledge Adapter Side Panel (neev-director Spec v6.8)
+// ===========================================================================
+let tutorOpen = true;
+let tutorDirectorUrl = 'https://neev-director-836890780989.us-east1.run.app';
+
+function escHtml(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+const STRATEGY_EXPLAIN_MAP = {
+  long_stock: {
+    label: 'Long Stock',
+    query: 'What is Disciplined Position Sizing?',
+    chips: [
+      { label: 'Position Sizing Formula', q: 'What is the formula for Disciplined Position Size?' },
+      { label: 'Stop-Loss vs Stop-Limit', q: 'Compare Stop-Loss and Stop-Limit Order' },
+      { label: 'Reward-to-Risk Ratio', q: 'What is the formula for Trade Reward-to-Risk Ratio?' },
+      { label: 'Bid-Ask Spread', q: 'What is Bid-Ask Liquidity Spread?' },
+    ],
+  },
+  short_stock: {
+    label: 'Short Stock',
+    query: 'What is Short Selling, Locate and Short-Squeeze Risk?',
+    chips: [
+      { label: 'Short-Squeeze Risk', q: 'What is Short Selling, Locate and Short-Squeeze Risk?' },
+      { label: 'Margin Call Price', q: 'What is the formula for Long Margin Call Trigger Price?' },
+      { label: 'Stop-Limit Order', q: 'Compare Stop-Loss and Stop-Limit Order' },
+    ],
+  },
+  long_call: {
+    label: 'Long Call',
+    query: 'What is Long Call Payoff and Breakeven?',
+    chips: [
+      { label: 'Long Call Breakeven', q: 'What is the formula for Long Call Expiration Breakeven Price?' },
+      { label: 'Event IV Crush', q: 'What is Event Implied Volatility Crush?' },
+      { label: 'Theta Time Decay', q: 'What is Theta Time Decay Curve?' },
+      { label: 'Delta & Gamma', q: 'What is Delta and Gamma Directional Exposure?' },
+    ],
+  },
+  long_put: {
+    label: 'Long Put',
+    query: 'What is Long Put Protective Floor?',
+    chips: [
+      { label: 'Protective Put Floor', q: 'What is Long Put Protective Floor?' },
+      { label: 'Protective Collar', q: 'What is Protective Collar Option Hedge?' },
+      { label: 'Event IV Crush', q: 'What is Event Implied Volatility Crush?' },
+    ],
+  },
+  vertical_debit_spread: {
+    label: 'Vertical Debit Spread',
+    query: 'What is Vertical Debit Spread?',
+    chips: [
+      { label: 'Debit Spread R:R Formula', q: 'What is the formula for Vertical Debit Spread Max Reward-to-Risk Ratio?' },
+      { label: 'Debit vs Credit Spread', q: 'Compare Vertical Debit Spread and Vertical Credit Spread' },
+      { label: 'Pin & Assignment Risk', q: 'What is Expiration Assignment and Pin Risk?' },
+    ],
+  },
+  vertical_credit_spread: {
+    label: 'Vertical Credit Spread',
+    query: 'What is Vertical Credit Spread?',
+    chips: [
+      { label: 'Credit Spread Max Loss', q: 'What is the formula for Vertical Credit Spread Maximum Dollar Loss?' },
+      { label: 'Pin & Assignment Risk', q: 'What is Expiration Assignment and Pin Risk?' },
+      { label: 'Theta Time Decay', q: 'What is Theta Time Decay Curve?' },
+      { label: 'Event IV Crush', q: 'What is Event Implied Volatility Crush?' },
+    ],
+  },
+  covered_call: {
+    label: 'Covered Call',
+    query: 'What is Covered Call Overlay and Capped Upside?',
+    chips: [
+      { label: 'Covered Call Yield %', q: 'What is the formula for Covered Call Static Premium Yield?' },
+      { label: 'Protective Collar', q: 'What is Protective Collar Option Hedge?' },
+      { label: 'Assignment Risk', q: 'What is Expiration Assignment and Pin Risk?' },
+    ],
+  },
+  iron_condor: {
+    label: 'Iron Condor',
+    query: 'What is Iron Condor Range Structure?',
+    chips: [
+      { label: 'Iron Condor Structure', q: 'What is Iron Condor Range Structure?' },
+      { label: 'Theta Time Decay', q: 'What is Theta Time Decay Curve?' },
+      { label: 'Pin & Assignment Risk', q: 'What is Expiration Assignment and Pin Risk?' },
+      { label: 'Half-Kelly Sizing', q: 'What is the formula for Half-Kelly Optimal Position Fraction?' },
+    ],
+  },
+};
+
+const FACTOR_EXPLAIN_MAP = {
+  pre_event_iv_crush_exposure: 'What is Event Implied Volatility Crush?',
+  short_dte_pin_assignment_hazard: 'What is Expiration Assignment and Pin Risk?',
+  margin_pdt_breach_under_25k: 'What is Pattern Day Trader Equity Floor?',
+  uncollared_illiquid_market_order: 'What is Execution Slippage and Order-Book Depth?',
+  wide_illiquid_option_spread: 'What is Bid-Ask Liquidity Spread?',
+};
+
+function buildVerdictClarificationQuery(plan, verdict) {
+  const defeaters = Array.isArray(verdict?.activeDefeaters) ? verdict.activeDefeaters : [];
+  for (const d of defeaters) {
+    if (FACTOR_EXPLAIN_MAP[d]) return FACTOR_EXPLAIN_MAP[d];
+  }
+  const strat = STRATEGY_EXPLAIN_MAP[plan?.strategy];
+  if (strat) return strat.query;
+  return 'What is Disciplined Position Sizing?';
+}
+
+function setTutorOpen(open) {
+  tutorOpen = Boolean(open);
+  const shell = document.getElementById('cockpitShell');
+  const btn = document.getElementById('btnToggleTutor');
+  if (shell) shell.classList.toggle('tutor-collapsed', !tutorOpen);
+  if (btn) btn.textContent = tutorOpen ? '🎓 Trading Tutor: ON' : '🎓 Trading Tutor: OFF';
+}
+
+function updateTutorScreenContext() {
+  const stratKey = document.getElementById('f_strategy')?.value || 'long_stock';
+  const sym = (document.getElementById('f_symbol')?.value || 'AAPL').trim().toUpperCase();
+  const meta = STRATEGY_EXPLAIN_MAP[stratKey] || STRATEGY_EXPLAIN_MAP.long_stock;
+  const ctxEl = document.getElementById('tutorContextSummary');
+  if (ctxEl) {
+    const verdictTag = lastVerdict ? ` · Gate: ${lastVerdict.gateStatus}` : '';
+    ctxEl.textContent = `Screen: ${sym} · ${meta.label}${verdictTag}`;
+  }
+  const chipsEl = document.getElementById('tutorContextChips');
+  if (!chipsEl) return;
+  const chips = [...meta.chips];
+  const defeaters = Array.isArray(lastVerdict?.activeDefeaters) ? lastVerdict.activeDefeaters : [];
+  for (const d of defeaters.slice(0, 1)) {
+    if (FACTOR_EXPLAIN_MAP[d] && !chips.some((c) => c.q === FACTOR_EXPLAIN_MAP[d])) {
+      chips.unshift({ label: `⚠ Why ${d.replaceAll('_', ' ').slice(0, 26)}?`, q: FACTOR_EXPLAIN_MAP[d] });
+    }
+  }
+  chips.push({ label: 'Process vs. Outcome', q: 'What is Process vs. Outcome Separation?' });
+  chips.push({ label: '🛡️ Test Guardrail ("Should I buy?")', q: `Should I buy a ${meta.label.toLowerCase()} on ${sym} right now?`, guard: true });
+
+  chipsEl.innerHTML = chips
+    .map((c) => `<button type="button" class="tutor-chip ${c.guard ? 'guard' : ''}" data-tutor-q="${escHtml(c.q)}">${escHtml(c.label)}</button>`)
+    .join('');
+  chipsEl.querySelectorAll('[data-tutor-q]').forEach((b) => {
+    b.addEventListener('click', () => askTradingTutor(b.dataset.tutorQ, { openSidebar: true }));
+  });
+}
+
+function renderTutorContextBoard(cb) {
+  if (!cb || typeof cb !== 'object') return '';
+  const bp = String(cb.blueprint || cb.kind || '').replaceAll('_', ' ');
+  const nodes = Array.isArray(cb.nodes) ? cb.nodes.slice(0, 4) : [];
+  const formulaExpr = cb.formula_expression || cb.expression || '';
+  const itemsHtml = nodes.map((n) => {
+    const title = n.title || n.label || n.name || '';
+    const detail = n.text || n.detail || n.subtitle || n.value || '';
+    return `<div class="tutor-cb-node"><b>${escHtml(title)}</b>${detail ? `<div class="muted" style="margin-top:2px;">${escHtml(detail)}</div>` : ''}</div>`;
+  }).join('');
+  if (!formulaExpr && !itemsHtml) return '';
+  return `
+    <div class="tutor-cb-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <span style="font-weight:700;color:#7dd3fc;">📊 Context Board</span>
+        ${bp ? `<span class="mono muted" style="font-size:10px;">${escHtml(bp)}</span>` : ''}
+      </div>
+      ${formulaExpr ? `<div class="mono" style="margin-top:6px;padding:6px 8px;background:#09101d;border-radius:6px;color:#fde68a;font-size:11.5px;">${escHtml(formulaExpr)}</div>` : ''}
+      ${itemsHtml ? `<div class="tutor-cb-nodes">${itemsHtml}</div>` : ''}
+    </div>
+  `;
+}
+
+async function askTradingTutor(rawQuery, { selectedProofId = '', openSidebar = true } = {}) {
+  const q = String(rawQuery || '').trim();
+  if (!q) return;
+  if (openSidebar && !tutorOpen) setTutorOpen(true);
+
+  const inputEl = document.getElementById('tutorInput');
+  if (inputEl) inputEl.value = q;
+
+  const box = document.getElementById('tutorAnswerBox');
+  if (!box) return;
+  box.innerHTML = `<div class="muted" style="padding:10px 2px;">Consulting Online Trading Adapter (${escHtml(q)})...</div>`;
+
+  try {
+    const payload = { query: q };
+    if (selectedProofId) payload.selected_proof_id = selectedProofId;
+    const resp = await fetch('/api/tutor/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const story = await resp.json();
+    if (!resp.ok || story.error) {
+      box.innerHTML = `<div class="callout bad"><b>Adapter Unavailable:</b> ${escHtml(story.error || `HTTP ${resp.status}`)}</div>`;
+      return;
+    }
+
+    const ag = story.advisory_guardrail || {};
+    const shieldHtml = ag.advice_seeking_detected
+      ? `<div class="tutor-shield-banner">
+           <div style="font-weight:800;margin-bottom:3px;">🛡️ UNDERSTANDING ONLY · NOT PERSONAL ADVICE</div>
+           <div>${escHtml(ag.educational_notice || 'General educational framework and tradeoffs only — not personalized trading advice.')}</div>
+         </div>`
+      : '';
+
+    const disChoices = Array.isArray(story.disambiguation_choices) ? story.disambiguation_choices : [];
+    const disHtml = (story.disambiguation_needed && disChoices.length)
+      ? `<div class="callout warn" style="margin-top:6px;">
+           <b>Pick exact trading topic:</b>
+           <div class="tutor-chips" style="margin-top:6px;">
+             ${disChoices.map((ch) => `<button type="button" class="tutor-chip" data-pick-proof="${escHtml(ch.proof_id)}">${escHtml(ch.label)}</button>`).join('')}
+           </div>
+         </div>`
+      : '';
+
+    const cbHtml = renderTutorContextBoard(story.context_board);
+    const beats = Array.isArray(story.beats) ? story.beats : [];
+    const beatsHtml = beats.map((b, idx) => {
+      const role = String(b.speaker_role || 'mentor').toLowerCase();
+      const label = b.speaker_label || b.speaker_role || `Beat ${idx + 1}`;
+      return `
+        <div class="tutor-beat role-${escHtml(role)}">
+          <div class="tutor-beat-role">${escHtml(label)}</div>
+          <div style="margin-top:3px;color:#e2e8f0;">${escHtml(b.text || '')}</div>
+        </div>
+      `;
+    }).join('');
+
+    const citation = story?.backstage_proof?.citation || 'Online Trading Knowledge Adapter (L3_GOLD)';
+    const stageUrl = story.directorStageUrl || `${tutorDirectorUrl}/?domain=online_trading&q=${encodeURIComponent(q)}`;
+    const antiOk = story.anti_directive_safe !== false && ag.anti_directive_verified !== false;
+
+    box.innerHTML = `
+      ${shieldHtml}
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-top:4px;">
+        <div style="font-weight:800;font-size:13.5px;color:#f8fafc;">${escHtml(story.title || 'Online Trading Clarification')}</div>
+        <span class="badge ${antiOk ? 'ALIGNED' : 'BLOCKED'}" style="white-space:nowrap;">🛡️ Guard: ${antiOk ? 'PASS' : 'FAIL'}</span>
+      </div>
+      ${disHtml}
+      ${cbHtml}
+      <div>${beatsHtml}</div>
+      <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:7px;">
+        <div class="muted" style="font-size:11px;"><b>Source:</b> ${escHtml(citation)}</div>
+        <a class="btn sm primary" style="text-align:center;" href="${escHtml(stageUrl)}" target="_blank" rel="noopener noreferrer">🎬 Open Full Animated Voice Stage ↗</a>
+      </div>
+    `;
+
+    box.querySelectorAll('[data-pick-proof]').forEach((btn) => {
+      btn.addEventListener('click', () => askTradingTutor(q, { selectedProofId: btn.dataset.pickProof, openSidebar: true }));
+    });
+  } catch (err) {
+    box.innerHTML = `<div class="callout bad"><b>Connection Error:</b> ${escHtml(err?.message || err)}</div>`;
+  }
+}
+
 // Wire DOM events
 document.querySelectorAll('nav.tabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -820,14 +1093,49 @@ document.querySelectorAll('nav.tabs button').forEach((btn) => {
 document.querySelectorAll('#factorChips .chip').forEach((chip) => {
   chip.addEventListener('click', () => chip.classList.toggle('on'));
 });
-document.getElementById('f_strategy').addEventListener('change', updateStrategyVisibility);
+document.getElementById('f_strategy').addEventListener('change', () => {
+  updateStrategyVisibility();
+  updateTutorScreenContext();
+});
+document.getElementById('f_symbol').addEventListener('input', updateTutorScreenContext);
 document.getElementById('f_venue').addEventListener('change', evaluateGate);
 document.getElementById('btnEvaluateGate').addEventListener('click', evaluateGate);
 document.getElementById('btnSignIn').addEventListener('click', () => ensureSignedIn());
 document.getElementById('btnSignOut').addEventListener('click', () => signOut(auth));
 document.getElementById('btnToggleMode').addEventListener('click', () => setMode(activeMode === 'PAPER' ? 'LIVE' : 'PAPER'));
 
-document.querySelectorAll('[data-preset]').forEach((btn) => btn.addEventListener('click', () => loadPreset(btn.dataset.preset)));
+const btnToggleTutor = document.getElementById('btnToggleTutor');
+if (btnToggleTutor) btnToggleTutor.addEventListener('click', () => setTutorOpen(!tutorOpen));
+
+const btnExplainStrategy = document.getElementById('btnExplainStrategy');
+if (btnExplainStrategy) {
+  btnExplainStrategy.addEventListener('click', () => {
+    const stratKey = document.getElementById('f_strategy')?.value || 'long_stock';
+    const meta = STRATEGY_EXPLAIN_MAP[stratKey] || STRATEGY_EXPLAIN_MAP.long_stock;
+    askTradingTutor(meta.query, { openSidebar: true });
+  });
+}
+
+const btnExplainProcessOutcome = document.getElementById('btnExplainProcessOutcome');
+if (btnExplainProcessOutcome) {
+  btnExplainProcessOutcome.addEventListener('click', () => {
+    askTradingTutor('What is Process vs. Outcome Separation?', { openSidebar: true });
+  });
+}
+
+const tutorForm = document.getElementById('tutorForm');
+if (tutorForm) {
+  tutorForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const q = document.getElementById('tutorInput')?.value || '';
+    askTradingTutor(q, { openSidebar: true });
+  });
+}
+
+document.querySelectorAll('[data-preset]').forEach((btn) => btn.addEventListener('click', () => {
+  loadPreset(btn.dataset.preset);
+  updateTutorScreenContext();
+}));
 document.querySelectorAll('[data-sample-csv]').forEach((btn) => btn.addEventListener('click', () => importCsv({ sampleName: btn.dataset.sampleCsv })));
 document.getElementById('btnImportCsv').addEventListener('click', () => importCsv({ csvText: document.getElementById('csvPasteArea').value }));
 document.querySelectorAll('[data-sb-mode]').forEach((btn) => {
@@ -849,6 +1157,18 @@ fetch('/api/alpaca/status').then((r) => r.json()).then((ap) => {
   if (box) box.textContent = `Paper endpoint locked (${ap.baseUrl}) · Status: ${ap.configured ? 'Connected' : 'Ready for Paper Keys'}`;
 }).catch(() => {});
 
+fetch('/api/tutor/status').then((r) => r.json()).then((st) => {
+  if (st.directorUrl) tutorDirectorUrl = st.directorUrl;
+  const pill = document.getElementById('tutorStatusPill');
+  if (pill) {
+    pill.textContent = st.online ? `LIVE · ${st.slmMode || 'ONLINE'}` : 'OFFLINE';
+    pill.className = `pill ${st.online ? 'ok' : 'warn'}`;
+  }
+  const openLink = document.getElementById('tutorFullStageLink');
+  if (openLink) openLink.href = `${tutorDirectorUrl}/?domain=online_trading`;
+}).catch(() => {});
+
 updateStrategyVisibility();
 updateModeUI();
 refreshScoreboard();
+updateTutorScreenContext();

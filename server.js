@@ -947,6 +947,116 @@ app.post('/api/scoreboard/compute', (req, res) => {
   res.json(computeScoreboard(trades, modeFilter));
 });
 
+// ---------------------------------------------------------------------------
+// Docked Online Trading Knowledge Adapter Proxy (neev-director Spec v6.8)
+// ---------------------------------------------------------------------------
+const NEEV_DIRECTOR_URL = (
+  process.env.NEEV_DIRECTOR_URL || 'https://neev-director-836890780989.us-east1.run.app'
+).replace(/\/+$/, '');
+const TUTOR_DOMAIN_ID = 'online_trading';
+
+async function fetchDirectorJson(routePath, { method = 'GET', body = null, timeoutMs = 18000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const opts = {
+      method,
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    };
+    if (body !== null) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    const resp = await fetch(`${NEEV_DIRECTOR_URL}${routePath}`, opts);
+    const text = await resp.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = { error: `Unexpected upstream response (HTTP ${resp.status})` };
+    }
+    if (!resp.ok) {
+      throw new Error(parsed?.error || `Neev-Director returned HTTP ${resp.status}`);
+    }
+    return parsed;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.get('/api/tutor/status', async (_req, res) => {
+  try {
+    const [slm, starters] = await Promise.all([
+      fetchDirectorJson('/api/slm/status', { timeoutMs: 8000 }),
+      fetchDirectorJson(`/api/starter-questions?domain=${TUTOR_DOMAIN_ID}`, { timeoutMs: 8000 }).catch(() => ({ questions: [] })),
+    ]);
+    res.json({
+      online: true,
+      directorUrl: NEEV_DIRECTOR_URL,
+      domainId: TUTOR_DOMAIN_ID,
+      slmReady: Boolean(slm?.ready),
+      slmMode: slm?.mode || 'SYMBOLIC',
+      starterQuestions: Array.isArray(starters?.questions) ? starters.questions.slice(0, 8) : [],
+    });
+  } catch (err) {
+    res.json({
+      online: false,
+      directorUrl: NEEV_DIRECTOR_URL,
+      domainId: TUTOR_DOMAIN_ID,
+      slmReady: false,
+      slmMode: 'OFFLINE',
+      starterQuestions: [],
+      error: String(err?.message || err),
+    });
+  }
+});
+
+app.post('/api/tutor/ask', async (req, res) => {
+  const rawQuery = String(req.body?.query || '').trim().slice(0, 400);
+  if (!rawQuery) return res.status(400).json({ error: 'query is required' });
+  const selectedProofId = String(req.body?.selected_proof_id || '').trim() || undefined;
+  try {
+    const payload = {
+      domain_id: TUTOR_DOMAIN_ID,
+      query: rawQuery,
+    };
+    if (selectedProofId) payload.selected_proof_id = selectedProofId;
+    const story = await fetchDirectorJson('/api/ask', { method: 'POST', body: payload });
+    res.json({
+      ...story,
+      directorUrl: NEEV_DIRECTOR_URL,
+      directorStageUrl: `${NEEV_DIRECTOR_URL}/?domain=${TUTOR_DOMAIN_ID}&q=${encodeURIComponent(rawQuery)}`,
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: `Online Trading Adapter unavailable: ${String(err?.message || err)}`,
+      directorUrl: NEEV_DIRECTOR_URL,
+    });
+  }
+});
+
+app.post('/api/tutor/funnel', async (req, res) => {
+  const rawQuery = String(req.body?.query || '').trim().slice(0, 400);
+  if (!rawQuery) return res.status(400).json({ error: 'query is required' });
+  try {
+    const step1 = await fetchDirectorJson('/api/funnel/step1', {
+      method: 'POST',
+      body: { domain_id: TUTOR_DOMAIN_ID, query: rawQuery },
+    });
+    res.json({
+      ...step1,
+      directorUrl: NEEV_DIRECTOR_URL,
+      directorStageUrl: `${NEEV_DIRECTOR_URL}/?domain=${TUTOR_DOMAIN_ID}&q=${encodeURIComponent(rawQuery)}`,
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: `Online Trading Adapter unavailable: ${String(err?.message || err)}`,
+      directorUrl: NEEV_DIRECTOR_URL,
+    });
+  }
+});
+
 app.get('*', (_req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
 });
