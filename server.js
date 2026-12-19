@@ -948,6 +948,174 @@ app.post('/api/scoreboard/compute', (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// Live Market OHLCV Candlestick Feed (Yahoo Finance + Deterministic Fallback)
+// ---------------------------------------------------------------------------
+const CANDLE_RANGE_MAP = {
+  '5d': { range: '5d', interval: '30m', bars: 65, stepSec: 1800 },
+  '1mo': { range: '1mo', interval: '1d', bars: 22, stepSec: 86400 },
+  '3mo': { range: '3mo', interval: '1d', bars: 65, stepSec: 86400 },
+  '6mo': { range: '6mo', interval: '1d', bars: 126, stepSec: 86400 },
+  '1y': { range: '1y', interval: '1d', bars: 252, stepSec: 86400 },
+};
+const candleCache = new Map();
+const CANDLE_CACHE_TTL_MS = 180_000;
+
+function formatCandleDate(tsSec, isIntraday) {
+  const d = new Date(tsSec * 1000);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const mon = months[d.getUTCMonth()];
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  if (isIntraday) {
+    const hh = String(d.getUTCHours()).padStart(2, '0');
+    const mm = String(d.getUTCMinutes()).padStart(2, '0');
+    return `${mon} ${day} ${hh}:${mm}`;
+  }
+  return `${mon} ${day}, ${d.getUTCFullYear()}`;
+}
+
+function buildSimulatedCandles(symbol, cfg, anchorPrice) {
+  let seed = 0;
+  for (let i = 0; i < symbol.length; i += 1) seed = (seed * 31 + symbol.charCodeAt(i)) >>> 0;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const targetClose = Number.isFinite(anchorPrice) && anchorPrice > 0 ? anchorPrice : 150;
+  const isIntraday = cfg.interval.endsWith('m') || cfg.interval.endsWith('h');
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rawCloses = [1];
+  const volScale = isIntraday ? 0.0055 : 0.017;
+  for (let i = 1; i < cfg.bars; i += 1) {
+    const drift = (rand() - 0.485) * 2 * volScale;
+    rawCloses.push(Math.max(0.25, rawCloses[i - 1] * (1 + drift)));
+  }
+  const scale = targetClose / rawCloses[rawCloses.length - 1];
+  const candles = [];
+  for (let i = 0; i < cfg.bars; i += 1) {
+    const t = nowSec - (cfg.bars - 1 - i) * cfg.stepSec;
+    const c = roundTo(rawCloses[i] * scale, 2);
+    const prev = i > 0 ? roundTo(rawCloses[i - 1] * scale, 2) : roundTo(c * (1 - (rand() - 0.5) * volScale), 2);
+    const o = roundTo(prev * (1 + (rand() - 0.5) * volScale * 0.4), 2);
+    const spread = Math.max(0.05, Math.abs(c - o) + c * volScale * (0.35 + rand() * 0.7));
+    const h = roundTo(Math.max(o, c) + spread * (0.25 + rand() * 0.45), 2);
+    const l = roundTo(Math.max(0.01, Math.min(o, c) - spread * (0.25 + rand() * 0.45)), 2);
+    const v = Math.round((8e6 + rand() * 34e6) * (isIntraday ? 0.12 : 1));
+    candles.push({ t, date: formatCandleDate(t, isIntraday), o, h, l, c, v });
+  }
+  const last = candles[candles.length - 1];
+  const prevC = candles.length > 1 ? candles[candles.length - 2].c : last.o;
+  const change = roundTo(last.c - prevC, 2);
+  const changePct = prevC > 0 ? roundTo((change / prevC) * 100, 2) : 0;
+  return {
+    symbol,
+    exchangeName: 'SIMULATED',
+    currency: 'USD',
+    range: cfg.range,
+    interval: cfg.interval,
+    isIntraday,
+    source: 'simulated_fallback',
+    regularMarketPrice: last.c,
+    previousClose: prevC,
+    change,
+    changePct,
+    candles,
+  };
+}
+
+app.get('/api/market/candles', async (req, res) => {
+  const rawSym = String(req.query?.symbol || 'AAPL').trim().toUpperCase();
+  const symbol = /^[A-Z0-9.\-^]{1,12}$/.test(rawSym) ? rawSym : 'AAPL';
+  const rawRange = String(req.query?.range || '3mo').trim().toLowerCase();
+  const cfg = CANDLE_RANGE_MAP[rawRange] || CANDLE_RANGE_MAP['3mo'];
+  const anchorPrice = optNum(req.query?.anchor);
+  const cacheKey = `${symbol}|${cfg.range}|${cfg.interval}`;
+
+  const cached = candleCache.get(cacheKey);
+  if (cached && (Date.now() - cached.ts) < CANDLE_CACHE_TTL_MS) {
+    return res.json(cached.data);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=${cfg.range}&interval=${cfg.interval}&includePrePost=false`;
+    const upstream = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (!upstream.ok) throw new Error(`HTTP ${upstream.status}`);
+    const json = await upstream.json();
+    const result = json?.chart?.result?.[0];
+    if (!result) throw new Error('Empty chart result');
+    const timestamps = Array.isArray(result.timestamp) ? result.timestamp : [];
+    const quote = result?.indicators?.quote?.[0] || {};
+    const opens = quote.open || [];
+    const highs = quote.high || [];
+    const lows = quote.low || [];
+    const closes = quote.close || [];
+    const volumes = quote.volume || [];
+    const isIntraday = cfg.interval.endsWith('m') || cfg.interval.endsWith('h');
+
+    const candles = [];
+    for (let i = 0; i < timestamps.length; i += 1) {
+      const o = opens[i];
+      const h = highs[i];
+      const l = lows[i];
+      const c = closes[i];
+      if (![o, h, l, c].every((x) => typeof x === 'number' && Number.isFinite(x) && x > 0)) continue;
+      candles.push({
+        t: timestamps[i],
+        date: formatCandleDate(timestamps[i], isIntraday),
+        o: roundTo(o, 2),
+        h: roundTo(h, 2),
+        l: roundTo(l, 2),
+        c: roundTo(c, 2),
+        v: Number.isFinite(volumes[i]) ? Math.round(volumes[i]) : 0,
+      });
+    }
+    if (candles.length < 3) throw new Error('Insufficient OHLC bars');
+
+    const meta = result.meta || {};
+    const last = candles[candles.length - 1];
+    const prevBarClose = candles.length > 1 ? candles[candles.length - 2].c : last.o;
+    const regularMarketPrice = Number.isFinite(meta.regularMarketPrice) ? roundTo(meta.regularMarketPrice, 2) : last.c;
+    const previousClose = Number.isFinite(meta.chartPreviousClose) && !isIntraday
+      ? prevBarClose
+      : (Number.isFinite(meta.previousClose) ? roundTo(meta.previousClose, 2) : prevBarClose);
+    const change = roundTo(regularMarketPrice - prevBarClose, 2);
+    const changePct = prevBarClose > 0 ? roundTo((change / prevBarClose) * 100, 2) : 0;
+
+    const payload = {
+      symbol: meta.symbol || symbol,
+      exchangeName: meta.fullExchangeName || meta.exchangeName || 'US',
+      currency: meta.currency || 'USD',
+      range: cfg.range,
+      interval: cfg.interval,
+      isIntraday,
+      source: 'yahoo_live',
+      regularMarketPrice,
+      previousClose,
+      change,
+      changePct,
+      candles,
+    };
+    if (candleCache.size > 120) candleCache.clear();
+    candleCache.set(cacheKey, { ts: Date.now(), data: payload });
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    return res.json(payload);
+  } catch (err) {
+    const fallback = buildSimulatedCandles(symbol, cfg, anchorPrice);
+    fallback.fallbackReason = String(err?.message || err);
+    return res.json(fallback);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Docked Online Trading Knowledge Adapter Proxy (neev-director Spec v6.8)
 // ---------------------------------------------------------------------------
 const NEEV_DIRECTOR_URL = (

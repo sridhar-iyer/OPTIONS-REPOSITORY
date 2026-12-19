@@ -1355,6 +1355,410 @@ document.addEventListener('click', (ev) => {
   if (q) askTradingTutor(q, { openSidebar: true });
 });
 
+// ---------------------------------------------------------------------------
+// Interactive Candlestick Chart Engine (Live OHLCV + SMA + Plan Level Overlay)
+// ---------------------------------------------------------------------------
+let candleRange = '3mo';
+const candleOverlays = { sma20: true, sma50: true, levels: true, volume: true };
+let candleData = null;
+let candleSma20 = [];
+let candleSma50 = [];
+let candleLayout = null;
+let candleFetchSeq = 0;
+let candleSymbolTimer = null;
+
+function computeSmaSeries(candles, period) {
+  const out = new Array(candles.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < candles.length; i += 1) {
+    sum += candles[i].c;
+    if (i >= period) sum -= candles[i - period].c;
+    if (i >= period - 1) out[i] = sum / period;
+  }
+  return out;
+}
+
+function formatCompactVol(v) {
+  const n = Number(v || 0);
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
+function readPlanPriceLevels() {
+  const strat = document.getElementById('f_strategy')?.value || 'long_stock';
+  const entry = Number(document.getElementById('f_entry')?.value);
+  const stop = Number(document.getElementById('f_stop')?.value);
+  const target = Number(document.getElementById('f_target')?.value);
+  const strike = Number(document.getElementById('f_strike')?.value);
+  const breakeven = Number(lastVerdict?.computedMetrics?.breakeven);
+  const levels = [];
+  const isEq = strat === 'long_stock' || strat === 'short_stock' || strat === 'covered_call';
+  if (isEq) {
+    if (Number.isFinite(entry) && entry > 0) levels.push({ key: 'entry', label: 'ENTRY', price: entry, color: '#38bdf8' });
+    if (Number.isFinite(stop) && stop > 0) levels.push({ key: 'stop', label: 'STOP', price: stop, color: '#ef4444' });
+    if (strat !== 'covered_call' && Number.isFinite(target) && target > 0) levels.push({ key: 'target', label: 'TARGET', price: target, color: '#22c55e' });
+    if (strat === 'covered_call' && Number.isFinite(strike) && strike > 0) levels.push({ key: 'strike', label: 'STRIKE', price: strike, color: '#a78bfa' });
+  } else {
+    if (Number.isFinite(strike) && strike > 0) levels.push({ key: 'strike', label: 'STRIKE', price: strike, color: '#a78bfa' });
+  }
+  if (Number.isFinite(breakeven) && breakeven > 0 && !levels.some((lv) => Math.abs(lv.price - breakeven) < 0.01)) {
+    levels.push({ key: 'be', label: 'BE', price: breakeven, color: '#f59e0b' });
+  }
+  return levels;
+}
+
+function renderOhlcHud(idx) {
+  const hud = document.getElementById('chartOhlcHud');
+  if (!hud || !candleData || !Array.isArray(candleData.candles) || !candleData.candles.length) return;
+  const i = Math.max(0, Math.min(candleData.candles.length - 1, idx));
+  const c = candleData.candles[i];
+  const prevC = i > 0 ? candleData.candles[i - 1].c : c.o;
+  const diff = c.c - prevC;
+  const pct = prevC > 0 ? (diff / prevC) * 100 : 0;
+  const up = c.c >= c.o;
+  const col = up ? '#4ade80' : '#f87171';
+  const s20 = candleSma20[i];
+  const s50 = candleSma50[i];
+  const sign = diff >= 0 ? '+' : '';
+  hud.innerHTML = `
+    <span style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+      <b>${escHtml(c.date)}</b>
+      <span>O <b>$${c.o.toFixed(2)}</b></span>
+      <span>H <b style="color:#4ade80;">$${c.h.toFixed(2)}</b></span>
+      <span>L <b style="color:#f87171;">$${c.l.toFixed(2)}</b></span>
+      <span>C <b style="color:${col};">$${c.c.toFixed(2)}</b></span>
+      <span style="color:${col};">${sign}${diff.toFixed(2)} (${sign}${pct.toFixed(2)}%)</span>
+      <span>Vol <b>${formatCompactVol(c.v)}</b></span>
+    </span>
+    <span style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+      ${s20 != null ? `<span style="color:#38bdf8;">SMA20 $${s20.toFixed(2)}</span>` : ''}
+      ${s50 != null ? `<span style="color:#f59e0b;">SMA50 $${s50.toFixed(2)}</span>` : ''}
+    </span>
+  `;
+}
+
+function renderCandlestickChart() {
+  const svg = document.getElementById('candleChartSvg');
+  if (!svg) return;
+  if (!candleData || !Array.isArray(candleData.candles) || !candleData.candles.length) {
+    svg.innerHTML = `<text x="460" y="155" text-anchor="middle" fill="#94a3b8" font-size="13" font-family="ui-monospace, monospace">Loading candlestick data...</text>`;
+    return;
+  }
+
+  const candles = candleData.candles;
+  const n = candles.length;
+  const W = 920;
+  const H = 310;
+  const padL = 12;
+  const padR = 76;
+  const padT = 14;
+  const padB = 26;
+  const plotW = W - padL - padR;
+  const volOn = Boolean(candleOverlays.volume);
+  const priceTop = padT;
+  const priceH = volOn ? 198 : (H - padT - padB);
+  const priceBot = priceTop + priceH;
+  const volTop = priceBot + 12;
+  const volH = volOn ? (H - padB - volTop) : 0;
+
+  let minP = Infinity;
+  let maxP = -Infinity;
+  let maxVol = 1;
+  for (let i = 0; i < n; i += 1) {
+    if (candles[i].l < minP) minP = candles[i].l;
+    if (candles[i].h > maxP) maxP = candles[i].h;
+    if (candles[i].v > maxVol) maxVol = candles[i].v;
+    if (candleOverlays.sma20 && candleSma20[i] != null) {
+      if (candleSma20[i] < minP) minP = candleSma20[i];
+      if (candleSma20[i] > maxP) maxP = candleSma20[i];
+    }
+    if (candleOverlays.sma50 && candleSma50[i] != null) {
+      if (candleSma50[i] < minP) minP = candleSma50[i];
+      if (candleSma50[i] > maxP) maxP = candleSma50[i];
+    }
+  }
+
+  const planLevels = candleOverlays.levels ? readPlanPriceLevels() : [];
+  const baseSpan = Math.max(maxP - minP, maxP * 0.02, 1);
+  const inRangeLevels = [];
+  const offRangeLevels = [];
+  for (const lv of planLevels) {
+    if (lv.price >= minP - baseSpan * 0.65 && lv.price <= maxP + baseSpan * 0.65) {
+      inRangeLevels.push(lv);
+      if (lv.price < minP) minP = lv.price;
+      if (lv.price > maxP) maxP = lv.price;
+    } else {
+      offRangeLevels.push(lv);
+    }
+  }
+
+  const padRange = Math.max((maxP - minP) * 0.08, 0.5);
+  minP = Math.max(0.01, minP - padRange);
+  maxP += padRange;
+  const span = Math.max(maxP - minP, 0.01);
+
+  const yOf = (p) => priceTop + ((maxP - p) / span) * priceH;
+  const stepX = plotW / Math.max(n, 1);
+  const xOf = (i) => padL + stepX * (i + 0.5);
+  const bodyW = Math.max(2, Math.min(11, stepX * 0.64));
+
+  const parts = [];
+
+  // Subtle horizontal price grid + right-side Y-axis labels
+  const yTicks = 5;
+  for (let t = 0; t <= yTicks; t += 1) {
+    const frac = t / yTicks;
+    const price = maxP - frac * span;
+    const y = priceTop + frac * priceH;
+    parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#1e293b" stroke-width="1" stroke-dasharray="${t === yTicks ? '' : '3,3'}" />`);
+    parts.push(`<text x="${W - padR + 6}" y="${(y + 3.5).toFixed(1)}" fill="#94a3b8" font-size="10.5" font-family="ui-monospace, monospace">$${price.toFixed(2)}</text>`);
+  }
+
+  // Risk & Reward shading between Entry/Stop/Target when all 3 are in range
+  const lvEntry = inRangeLevels.find((l) => l.key === 'entry');
+  const lvStop = inRangeLevels.find((l) => l.key === 'stop');
+  const lvTarget = inRangeLevels.find((l) => l.key === 'target');
+  if (lvEntry && lvTarget) {
+    const y1 = Math.min(yOf(lvEntry.price), yOf(lvTarget.price));
+    const y2 = Math.max(yOf(lvEntry.price), yOf(lvTarget.price));
+    parts.push(`<rect x="${padL}" y="${y1.toFixed(1)}" width="${plotW}" height="${Math.max(1, y2 - y1).toFixed(1)}" fill="rgba(34,197,94,0.06)" />`);
+  }
+  if (lvEntry && lvStop) {
+    const y1 = Math.min(yOf(lvEntry.price), yOf(lvStop.price));
+    const y2 = Math.max(yOf(lvEntry.price), yOf(lvStop.price));
+    parts.push(`<rect x="${padL}" y="${y1.toFixed(1)}" width="${plotW}" height="${Math.max(1, y2 - y1).toFixed(1)}" fill="rgba(239,68,68,0.07)" />`);
+  }
+
+  // Volume pane
+  if (volOn && volH > 12) {
+    parts.push(`<line x1="${padL}" y1="${volTop - 4}" x2="${W - padR}" y2="${volTop - 4}" stroke="#1e293b" stroke-width="1" />`);
+    parts.push(`<text x="${W - padR + 6}" y="${volTop + 8}" fill="#64748b" font-size="9.5" font-family="ui-monospace, monospace">VOL ${formatCompactVol(maxVol)}</text>`);
+    for (let i = 0; i < n; i += 1) {
+      const c = candles[i];
+      const cx = xOf(i);
+      const vh = Math.max(1, (c.v / maxVol) * (volH - 4));
+      const vy = volTop + volH - vh;
+      const vFill = c.c >= c.o ? 'rgba(34,197,94,0.34)' : 'rgba(239,68,68,0.34)';
+      parts.push(`<rect x="${(cx - bodyW / 2).toFixed(1)}" y="${vy.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${vh.toFixed(1)}" fill="${vFill}" />`);
+    }
+  }
+
+  // Candlesticks (wicks + bodies)
+  for (let i = 0; i < n; i += 1) {
+    const c = candles[i];
+    const cx = xOf(i);
+    const up = c.c >= c.o;
+    const stroke = up ? '#22c55e' : '#ef4444';
+    const yHigh = yOf(c.h);
+    const yLow = yOf(c.l);
+    const yOpen = yOf(c.o);
+    const yClose = yOf(c.c);
+    const yTop = Math.min(yOpen, yClose);
+    const bh = Math.max(1.5, Math.abs(yClose - yOpen));
+    parts.push(`<line x1="${cx.toFixed(1)}" y1="${yHigh.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yLow.toFixed(1)}" stroke="${stroke}" stroke-width="${n > 150 ? 1 : 1.3}" />`);
+    parts.push(`<rect x="${(cx - bodyW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${stroke}" rx="0.6" />`);
+  }
+
+  // SMA polylines
+  const drawSma = (series, color) => {
+    const pts = [];
+    for (let i = 0; i < n; i += 1) {
+      if (series[i] == null) continue;
+      pts.push(`${xOf(i).toFixed(1)},${yOf(series[i]).toFixed(1)}`);
+    }
+    if (pts.length > 1) {
+      parts.push(`<polyline fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" opacity="0.92" points="${pts.join(' ')}" />`);
+    }
+  };
+  if (candleOverlays.sma20) drawSma(candleSma20, '#38bdf8');
+  if (candleOverlays.sma50) drawSma(candleSma50, '#f59e0b');
+
+  // Last market price dotted reference line + right pill
+  const lastCandle = candles[n - 1];
+  const lastY = yOf(lastCandle.c);
+  const lastColor = lastCandle.c >= lastCandle.o ? '#22c55e' : '#ef4444';
+  parts.push(`<line x1="${padL}" y1="${lastY.toFixed(1)}" x2="${W - padR}" y2="${lastY.toFixed(1)}" stroke="${lastColor}" stroke-width="1" stroke-dasharray="2,3" opacity="0.7" />`);
+  parts.push(`<rect x="${W - padR + 2}" y="${(lastY - 8.5).toFixed(1)}" width="71" height="17" rx="3" fill="${lastColor}" />`);
+  parts.push(`<text x="${W - padR + 37.5}" y="${(lastY + 3.5).toFixed(1)}" text-anchor="middle" fill="#052e16" font-weight="800" font-size="10.5" font-family="ui-monospace, monospace">$${lastCandle.c.toFixed(2)}</text>`);
+
+  // Trade Plan horizontal level lines (Entry / Stop / Target / Strike / Breakeven)
+  for (const lv of inRangeLevels) {
+    const ly = yOf(lv.price);
+    parts.push(`<line x1="${padL}" y1="${ly.toFixed(1)}" x2="${W - padR}" y2="${ly.toFixed(1)}" stroke="${lv.color}" stroke-width="1.4" stroke-dasharray="6,4" />`);
+    const tagTxt = `${lv.label} $${lv.price.toFixed(2)}`;
+    const tagW = Math.max(72, tagTxt.length * 6.4 + 10);
+    parts.push(`<rect x="${padL + 6}" y="${(ly - 15).toFixed(1)}" width="${tagW.toFixed(0)}" height="14" rx="3" fill="rgba(11,18,32,0.88)" stroke="${lv.color}" stroke-width="0.9" />`);
+    parts.push(`<text x="${padL + 11}" y="${(ly - 5).toFixed(1)}" fill="${lv.color}" font-size="9.5" font-weight="700" font-family="ui-monospace, monospace">${escHtml(tagTxt)}</text>`);
+  }
+
+  // Off-range hint if preset entry/stop differs significantly from live exchange price
+  if (offRangeLevels.length) {
+    const summary = offRangeLevels.map((l) => `${l.label} $${l.price.toFixed(2)}`).join(' · ');
+    parts.push(`<rect x="${padL + 6}" y="${priceTop + 4}" width="${Math.min(plotW - 12, Math.max(260, summary.length * 6.3 + 170))}" height="18" rx="4" fill="rgba(245,158,11,0.16)" stroke="rgba(245,158,11,0.55)" stroke-width="0.9" />`);
+    parts.push(`<text x="${padL + 13}" y="${priceTop + 16}" fill="#fcd34d" font-size="10" font-family="ui-monospace, monospace">Plan outside chart range (${escHtml(summary)}) — click ↻ Sync Entry</text>`);
+  }
+
+  // X-axis date ticks
+  const xTickCount = Math.min(6, n);
+  for (let k = 0; k < xTickCount; k += 1) {
+    const idx = xTickCount === 1 ? 0 : Math.round((k * (n - 1)) / (xTickCount - 1));
+    const cx = xOf(idx);
+    const lbl = candleData.isIntraday
+      ? candles[idx].date
+      : candles[idx].date.replace(/,\s*\d{4}$/, '');
+    parts.push(`<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#64748b" font-size="10" font-family="ui-monospace, monospace">${escHtml(lbl)}</text>`);
+  }
+
+  // Crosshair group + transparent hit rect for fast zero-redraw hover tracking
+  parts.push(`<g id="candleCrosshair" style="display:none;pointer-events:none;">
+    <line id="chVLine" x1="0" y1="${priceTop}" x2="0" y2="${H - padB}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3" />
+    <line id="chHLine" x1="${padL}" y1="0" x2="${W - padR}" y2="0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3" />
+    <circle id="chDot" cx="0" cy="0" r="3.5" fill="#38bdf8" stroke="#0b1220" stroke-width="1.5" />
+  </g>`);
+  parts.push(`<rect id="candleHitRect" x="${padL}" y="${priceTop}" width="${plotW}" height="${H - padT - padB}" fill="transparent" />`);
+
+  svg.innerHTML = parts.join('');
+  candleLayout = { W, H, padL, padR, padT, padB, plotW, stepX, n, yOf, xOf };
+
+  const hitRect = document.getElementById('candleHitRect');
+  const chGroup = document.getElementById('candleCrosshair');
+  const chV = document.getElementById('chVLine');
+  const chH = document.getElementById('chHLine');
+  const chDot = document.getElementById('chDot');
+
+  const handlePointer = (clientX) => {
+    if (!candleLayout || !candleData?.candles?.length) return;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const svgX = ((clientX - rect.left) / rect.width) * W;
+    const rawIdx = Math.floor((svgX - padL) / stepX);
+    const idx = Math.max(0, Math.min(n - 1, rawIdx));
+    const c = candleData.candles[idx];
+    const cx = xOf(idx);
+    const cy = yOf(c.c);
+    if (chGroup && chV && chH && chDot) {
+      chGroup.style.display = '';
+      chV.setAttribute('x1', cx.toFixed(1));
+      chV.setAttribute('x2', cx.toFixed(1));
+      chH.setAttribute('y1', cy.toFixed(1));
+      chH.setAttribute('y2', cy.toFixed(1));
+      chDot.setAttribute('cx', cx.toFixed(1));
+      chDot.setAttribute('cy', cy.toFixed(1));
+    }
+    renderOhlcHud(idx);
+  };
+
+  if (hitRect) {
+    hitRect.addEventListener('mousemove', (ev) => handlePointer(ev.clientX));
+    hitRect.addEventListener('touchmove', (ev) => {
+      if (ev.touches?.[0]) handlePointer(ev.touches[0].clientX);
+    }, { passive: true });
+    hitRect.addEventListener('mouseleave', () => {
+      if (chGroup) chGroup.style.display = 'none';
+      renderOhlcHud(n - 1);
+    });
+  }
+}
+
+async function loadCandlestickChart({ symbol, range } = {}) {
+  const symInput = (symbol || document.getElementById('f_symbol')?.value || 'AAPL').trim().toUpperCase() || 'AAPL';
+  const rng = range || candleRange || '3mo';
+  candleRange = rng;
+  const seq = ++candleFetchSeq;
+
+  const symEl = document.getElementById('chartSymLabel');
+  const pillEl = document.getElementById('chartSourcePill');
+  if (symEl) symEl.textContent = symInput;
+  if (pillEl) {
+    pillEl.textContent = 'LOADING...';
+    pillEl.className = 'pill warn';
+  }
+
+  const anchorRaw = Number(document.getElementById('f_entry')?.value) || Number(document.getElementById('f_strike')?.value) || '';
+  const url = `/api/market/candles?symbol=${encodeURIComponent(symInput)}&range=${encodeURIComponent(rng)}${anchorRaw ? `&anchor=${encodeURIComponent(anchorRaw)}` : ''}`;
+
+  try {
+    const resp = await fetch(url);
+    const data = await resp.json();
+    if (seq !== candleFetchSeq) return;
+    if (!resp.ok || !Array.isArray(data?.candles) || !data.candles.length) {
+      throw new Error(data?.error || `HTTP ${resp.status}`);
+    }
+    candleData = data;
+    candleSma20 = computeSmaSeries(data.candles, 20);
+    candleSma50 = computeSmaSeries(data.candles, 50);
+
+    const exchEl = document.getElementById('chartExchLabel');
+    const pxEl = document.getElementById('chartLastPrice');
+    const chgEl = document.getElementById('chartLastChange');
+    if (symEl) symEl.textContent = data.symbol || symInput;
+    if (exchEl) exchEl.textContent = `${data.exchangeName || 'US'} · ${data.interval.toUpperCase()}`;
+    if (pxEl) pxEl.textContent = `$${Number(data.regularMarketPrice || 0).toFixed(2)}`;
+    if (chgEl) {
+      const ch = Number(data.change || 0);
+      const cp = Number(data.changePct || 0);
+      const sign = ch >= 0 ? '+' : '';
+      chgEl.textContent = `${sign}$${ch.toFixed(2)} (${sign}${cp.toFixed(2)}%)`;
+      chgEl.className = `chart-chg ${ch >= 0 ? 'up' : 'down'}`;
+    }
+    if (pillEl) {
+      const isLive = data.source === 'yahoo_live';
+      pillEl.textContent = isLive ? '● LIVE MARKET' : '○ SIMULATED FEED';
+      pillEl.className = `pill ${isLive ? 'ok' : 'warn'}`;
+    }
+    renderCandlestickChart();
+    renderOhlcHud(data.candles.length - 1);
+  } catch (err) {
+    if (seq !== candleFetchSeq) return;
+    if (pillEl) {
+      pillEl.textContent = 'FEED ERROR';
+      pillEl.className = 'pill bad';
+    }
+    const svg = document.getElementById('candleChartSvg');
+    if (svg) svg.innerHTML = `<text x="460" y="155" text-anchor="middle" fill="#fca5a5" font-size="13" font-family="ui-monospace, monospace">Chart unavailable: ${escHtml(err?.message || err)}</text>`;
+  }
+}
+
+function syncPlanEntryToLastCandle() {
+  if (!candleData || !candleData.regularMarketPrice) {
+    toast('Waiting for live price candle to load...');
+    return;
+  }
+  const px = Number(candleData.regularMarketPrice);
+  const strat = document.getElementById('f_strategy')?.value || 'long_stock';
+  if (strat === 'long_stock' || strat === 'short_stock' || strat === 'covered_call') {
+    const entryEl = document.getElementById('f_entry');
+    const stopEl = document.getElementById('f_stop');
+    const targetEl = document.getElementById('f_target');
+    if (entryEl) entryEl.value = px.toFixed(2);
+    if (strat === 'long_stock' || strat === 'covered_call') {
+      const curStop = Number(stopEl?.value);
+      const curTarget = Number(targetEl?.value);
+      if (stopEl && (!curStop || curStop >= px || curStop < px * 0.65)) stopEl.value = (px * 0.97).toFixed(2);
+      if (targetEl && strat === 'long_stock' && (!curTarget || curTarget <= px || curTarget > px * 1.6)) targetEl.value = (px * 1.075).toFixed(2);
+    } else if (strat === 'short_stock') {
+      const curStop = Number(stopEl?.value);
+      const curTarget = Number(targetEl?.value);
+      if (stopEl && (!curStop || curStop <= px || curStop > px * 1.35)) stopEl.value = (px * 1.03).toFixed(2);
+      if (targetEl && (!curTarget || curTarget >= px || curTarget < px * 0.6)) targetEl.value = (px * 0.925).toFixed(2);
+    }
+    if (strat === 'covered_call') {
+      const strikeEl = document.getElementById('f_strike');
+      if (strikeEl) strikeEl.value = String(Math.ceil((px * 1.04) / 5) * 5);
+    }
+    toast(`Synced ${candleData.symbol} Entry to live $${px.toFixed(2)} and refreshed plan levels.`);
+  } else {
+    const strikeEl = document.getElementById('f_strike');
+    const step = px >= 200 ? 5 : 1;
+    const roundedStrike = Math.round(px / step) * step;
+    if (strikeEl) strikeEl.value = String(roundedStrike);
+    toast(`Synced ${candleData.symbol} Option Strike near live $${px.toFixed(2)} ($${roundedStrike}).`);
+  }
+  evaluateGate().then(() => renderCandlestickChart());
+}
+
 // Wire DOM events
 document.querySelectorAll('nav.tabs button').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -1376,10 +1780,39 @@ document.querySelectorAll('#factorChips .chip').forEach((chip) => {
 document.getElementById('f_strategy').addEventListener('change', () => {
   updateStrategyVisibility();
   updateTutorScreenContext();
+  renderCandlestickChart();
 });
-document.getElementById('f_symbol').addEventListener('input', updateTutorScreenContext);
+document.getElementById('f_symbol').addEventListener('input', () => {
+  updateTutorScreenContext();
+  clearTimeout(candleSymbolTimer);
+  candleSymbolTimer = setTimeout(() => loadCandlestickChart(), 380);
+});
+['f_entry', 'f_stop', 'f_target', 'f_strike'].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('input', () => renderCandlestickChart());
+});
+document.querySelectorAll('#chartTimeframes .tf-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#chartTimeframes .tf-btn').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    loadCandlestickChart({ range: btn.dataset.range });
+  });
+});
+document.querySelectorAll('.chart-toggle[data-overlay]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.overlay;
+    candleOverlays[key] = !candleOverlays[key];
+    btn.classList.toggle('on', candleOverlays[key]);
+    renderCandlestickChart();
+  });
+});
+const btnSyncEntryToLast = document.getElementById('btnSyncEntryToLast');
+if (btnSyncEntryToLast) btnSyncEntryToLast.addEventListener('click', syncPlanEntryToLastCandle);
+
 document.getElementById('f_venue').addEventListener('change', evaluateGate);
-document.getElementById('btnEvaluateGate').addEventListener('click', evaluateGate);
+document.getElementById('btnEvaluateGate').addEventListener('click', () => {
+  evaluateGate().then(() => renderCandlestickChart());
+});
 document.getElementById('btnSignIn').addEventListener('click', () => ensureSignedIn());
 document.getElementById('btnSignOut').addEventListener('click', () => signOut(auth));
 document.getElementById('btnToggleMode').addEventListener('click', () => setMode(activeMode === 'PAPER' ? 'LIVE' : 'PAPER'));
@@ -1418,6 +1851,7 @@ if (tutorForm) {
 document.querySelectorAll('[data-preset]').forEach((btn) => btn.addEventListener('click', () => {
   loadPreset(btn.dataset.preset);
   updateTutorScreenContext();
+  loadCandlestickChart();
 }));
 document.querySelectorAll('[data-sample-csv]').forEach((btn) => btn.addEventListener('click', () => importCsv({ sampleName: btn.dataset.sampleCsv })));
 document.getElementById('btnImportCsv').addEventListener('click', () => importCsv({ csvText: document.getElementById('csvPasteArea').value }));
@@ -1432,7 +1866,7 @@ document.querySelectorAll('[data-sb-mode]').forEach((btn) => {
 fetch('/api/commitments/defaults').then((r) => r.json()).then((d) => {
   defaultCommitments = d.commitments || [];
   renderCommitments();
-  evaluateGate();
+  evaluateGate().then(() => renderCandlestickChart());
 }).catch(() => {});
 
 fetch('/api/alpaca/status').then((r) => r.json()).then((ap) => {
@@ -1458,3 +1892,4 @@ updateStrategyVisibility();
 updateModeUI();
 refreshScoreboard();
 updateTutorScreenContext();
+loadCandlestickChart();
