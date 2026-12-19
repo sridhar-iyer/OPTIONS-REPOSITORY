@@ -233,6 +233,27 @@
     #snipOverlay.active { display: block; }
     #snipBanner { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); background: #0f172a; border: 1px solid var(--accent); color: #e2e8f0; padding: 8px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 30px rgba(0,0,0,0.55); pointer-events: none; }
     #snipSelectionBox { position: fixed; border: 2px solid #38bdf8; background: rgba(56,189,248,0.16); box-shadow: 0 0 0 9999px rgba(4,9,18,0.35); display: none; pointer-events: none; }
+    .inst-drawer { display: none; background: #0c1425; border: 1px solid rgba(56,189,248,0.45); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+    .inst-drawer.open { display: block; }
+    .inst-drawer-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+    .inst-presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .inst-tabs { display: inline-flex; background: #09101d; border: 1px solid var(--border); border-radius: 7px; padding: 2px; gap: 2px; }
+    .inst-tab-btn { background: transparent; border: none; color: var(--muted); font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 5px; cursor: pointer; }
+    .inst-tab-btn.active { background: #1d4ed8; color: #fff; }
+    .inst-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .inst-slot { background: #09101d; border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
+    .inst-slot-title { font-size: 11px; font-weight: 800; color: #7dd3fc; text-transform: uppercase; letter-spacing: 0.3px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+    .inst-items { display: flex; flex-wrap: wrap; gap: 5px; }
+    .inst-pill { display: inline-flex; align-items: center; gap: 4px; background: #111c33; border: 1px solid var(--border); color: #cbd5e1; border-radius: 999px; padding: 3px 8px; font-size: 11px; cursor: pointer; }
+    .inst-pill:hover { border-color: rgba(56,189,248,0.6); }
+    .inst-pill.on { background: rgba(56,189,248,0.18); border-color: #38bdf8; color: #f8fafc; font-weight: 700; }
+    .inst-pill.t5.on { background: rgba(245,158,11,0.16); border-color: #f59e0b; color: #fde68a; }
+    .tier-tag { font-size: 9px; font-family: var(--mono); padding: 1px 4px; border-radius: 4px; background: rgba(148,163,184,0.16); color: #94a3b8; }
+    .tier-tag.t1 { background: rgba(34,197,94,0.2); color: #86efac; }
+    .tier-tag.t2 { background: rgba(56,189,248,0.2); color: #7dd3fc; }
+    .tier-tag.t5 { background: rgba(245,158,11,0.2); color: #fcd34d; }
+    .ortho-notice { display: none; background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.45); color: #fde68a; border-radius: 7px; padding: 6px 10px; font-size: 11.5px; margin-bottom: 8px; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .ortho-notice.active { display: flex; }
   </style>
 </head>
 <body>
@@ -295,14 +316,36 @@
           <button type="button" class="chart-toggle on" data-overlay="sma20">SMA 20</button>
           <button type="button" class="chart-toggle on" data-overlay="sma50">SMA 50</button>
           <button type="button" class="chart-toggle" data-overlay="bb" title="Bollinger Bands (20-SMA ± 2σ)">Bollinger</button>
-          <button type="button" class="chart-toggle" data-overlay="vwap" title="Cumulative Volume-Weighted Average Price">VWAP</button>
+          <button type="button" class="chart-toggle" data-overlay="vwap" title="VWAP & ±1σ/±2σ Bands">VWAP</button>
           <button type="button" class="chart-toggle on" data-overlay="levels">Plan Levels</button>
           <button type="button" class="chart-toggle on" data-overlay="volume">Volume</button>
+          <button type="button" class="btn sm primary" id="btnToggleInstrumentStudio" title="Open all 55 measurement devices organized in 5 orthogonal slots">📊 Instruments (55) ▾</button>
           <button type="button" class="btn sm" id="btnSyncEntryToLast" title="Set Entry Price (or Strike) to latest candle close">↻ Sync Entry</button>
           <button type="button" class="btn sm" id="btnChartSnapToGuide" title="Capture chart screenshot & ask Trading Guide">📸 Ask About Chart</button>
-          <button type="button" class="explain-btn" data-explain="What is OHLC Candlestick Bar Anatomy?">? Candles</button>
         </div>
       </div>
+
+      <div id="instrumentStudioDrawer" class="inst-drawer" aria-label="5-Slot Orthogonal Chart Instrument Studio">
+        <div class="inst-drawer-top">
+          <div class="inst-presets">
+            <span class="muted" style="font-size:11px;font-weight:700;">Orthogonal Presets:</span>
+            <button type="button" class="btn sm" data-inst-preset="clean_core">🎯 Clean Core</button>
+            <button type="button" class="btn sm" data-inst-preset="vol_squeeze">⚡ Volatility Squeeze</button>
+            <button type="button" class="btn sm" data-inst-preset="inst_fair_value">🏛️ Institutional Fair Value</button>
+            <button type="button" class="btn sm" data-inst-preset="trend_regime">📈 Trend &amp; Regime Filter</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <div class="inst-tabs">
+              <button type="button" class="inst-tab-btn active" data-inst-tab="live_ohlcv">Live Chart (27 OHLCV)</button>
+              <button type="button" class="inst-tab-btn" data-inst-tab="ref_directory">Options · Breadth · Risk (28)</button>
+            </div>
+            <button type="button" id="btnCloseInstrumentStudio" class="btn sm" style="padding:3px 8px;">✕</button>
+          </div>
+        </div>
+        <div id="instStudioBody"></div>
+      </div>
+
+      <div id="chartOrthogonalityNotice" class="ortho-notice" role="status"></div>
 
       <div id="chartOhlcHud" class="chart-hud">
         <span>Hover any candle to inspect exact Open · High · Low · Close · Volume</span>
@@ -313,17 +356,7 @@
         <svg id="candleChartSvg" viewBox="0 0 920 310" preserveAspectRatio="xMidYMid meet" aria-label="Interactive Candlestick Chart"></svg>
       </div>
 
-      <div class="chart-legend">
-        <span><span class="legend-dot" style="background:#22c55e;"></span>Bullish (Close ≥ Open)</span>
-        <span><span class="legend-dot" style="background:#ef4444;"></span>Bearish (Close &lt; Open)</span>
-        <span><span class="legend-dot" style="background:#38bdf8;"></span>SMA 20 / Entry</span>
-        <span><span class="legend-dot" style="background:#f59e0b;"></span>SMA 50 / Breakeven</span>
-        <span><span class="legend-dot" style="background:#c084fc;"></span>Bollinger (20,2σ)</span>
-        <span><span class="legend-dot" style="background:#2dd4bf;"></span>VWAP</span>
-        <span><span class="legend-dot" style="background:#ef4444;border-radius:1px;"></span>Stop-Loss</span>
-        <span><span class="legend-dot" style="background:#22c55e;border-radius:1px;"></span>Target</span>
-        <span><span class="legend-dot" style="background:#a78bfa;"></span>Option Strike</span>
-      </div>
+      <div id="chartDynamicLegend" class="chart-legend"></div>
     </div>
 
     <div class="grid-2">

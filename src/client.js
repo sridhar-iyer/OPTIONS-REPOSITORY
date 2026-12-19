@@ -11,6 +11,7 @@ import {
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { computeAllChartIndicators } from './indicators.js';
 
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -1364,15 +1365,35 @@ document.addEventListener('click', (ev) => {
 });
 
 // ---------------------------------------------------------------------------
-// Interactive Candlestick Chart Engine (Live OHLCV + SMA + Plan Level Overlay)
+// 5-Slot Orthogonal Chart Instrument Studio (27 Live OHLCV + 28 Reference)
 // ---------------------------------------------------------------------------
 let candleRange = '3mo';
-const candleOverlays = { sma20: true, sma50: true, bb: false, vwap: false, levels: true, volume: true };
+const candleOverlays = {
+  sma20: true,
+  sma50: true,
+  sma200: false,
+  ema9: false,
+  ema21: false,
+  supertrend: false,
+  ichimoku: false,
+  psar: false,
+  bb: false,
+  keltner: false,
+  donchian: false,
+  levels: true,
+  vwap: false,
+  avwap: false,
+  volProfile: false,
+  fib: false,
+  pivots: false,
+  volume: true,
+};
+let activeLowerPane = 'none'; // 'none'|'atr14'|'rsi14'|'macd'|'adx'|'obv'|'rvol'|'mfi14'|'cmf20'|'roc14'|'zscore20'|'stoch'|'willr14'|'cci20'
+let instStudioTab = 'live_ohlcv';
 let candleData = null;
+let candleInd = null;
 let candleSma20 = [];
 let candleSma50 = [];
-let candleBbUpper = [];
-let candleBbLower = [];
 let candleVwap = [];
 let candleAtr14 = [];
 let candleRsi14 = [];
@@ -1380,92 +1401,311 @@ let candleLayout = null;
 let candleFetchSeq = 0;
 let candleSymbolTimer = null;
 
-function computeSmaSeries(candles, period) {
-  const out = new Array(candles.length).fill(null);
-  let sum = 0;
-  for (let i = 0; i < candles.length; i += 1) {
-    sum += candles[i].c;
-    if (i >= period) sum -= candles[i - period].c;
-    if (i >= period - 1) out[i] = sum / period;
-  }
-  return out;
+const LIVE_OVERLAY_SLOTS = [
+  {
+    title: 'Slot 1 · Trend & Baseline',
+    hint: 'Pick 1–2',
+    items: [
+      { key: 'sma20', label: 'SMA 20', tier: 'T2', color: '#38bdf8', q: 'Explain Simple Moving Averages (SMA 20 and SMA 50)' },
+      { key: 'sma50', label: 'SMA 50', tier: 'T2', color: '#f59e0b', q: 'Explain Simple Moving Averages (SMA 20 and SMA 50)' },
+      { key: 'sma200', label: 'SMA 200', tier: 'T2', color: '#e2e8f0', q: 'Explain Simple Moving Averages (SMA 20 and SMA 50)' },
+      { key: 'ema9', label: 'EMA 9', tier: 'T2', color: '#34d399', q: 'What is Exponential Moving Averages (EMA 9 & EMA 21)?' },
+      { key: 'ema21', label: 'EMA 21', tier: 'T2', color: '#fb7185', q: 'What is Exponential Moving Averages (EMA 9 & EMA 21)?' },
+      { key: 'supertrend', label: 'Supertrend', tier: 'T4', color: '#22c55e', q: 'What is Supertrend (ATR-Based Trailing Band)?' },
+      { key: 'ichimoku', label: 'Ichimoku Cloud', tier: 'T5', color: '#818cf8', q: 'What is Ichimoku Kinko Hyo Cloud System?' },
+      { key: 'psar', label: 'Parabolic SAR', tier: 'T5', color: '#facc15', q: 'What is Parabolic SAR (Stop and Reverse)?' },
+    ],
+  },
+  {
+    title: 'Slot 2 · Volatility Envelopes',
+    hint: 'Pick 0–1 (BB+KC = Squeeze)',
+    items: [
+      { key: 'bb', label: 'Bollinger (20,2σ)', tier: 'T2', color: '#c084fc', q: 'What is Bollinger Bands & Bandwidth Squeeze?' },
+      { key: 'keltner', label: 'Keltner (20,2×ATR)', tier: 'T3', color: '#fb923c', q: 'What is Keltner Channels & Volatility Squeeze?' },
+      { key: 'donchian', label: 'Donchian (20)', tier: 'T4', color: '#60a5fa', q: 'What is Donchian Channels (N-Day High / Low)?' },
+    ],
+  },
+  {
+    title: 'Slot 3 · Fair Value & Structure',
+    hint: 'Pick 0–2',
+    items: [
+      { key: 'levels', label: 'Plan Levels (E/S/T)', tier: 'T1', color: '#38bdf8', q: 'What is Visual Risk-to-Reward Box Geometry?' },
+      { key: 'vwap', label: 'VWAP ±1σ/2σ Bands', tier: 'T1', color: '#2dd4bf', q: 'What is VWAP Bands & Anchored VWAP (AVWAP)?' },
+      { key: 'avwap', label: 'Anchored VWAP (Low)', tier: 'T2', color: '#f472b6', q: 'What is VWAP Bands & Anchored VWAP (AVWAP)?' },
+      { key: 'volProfile', label: 'Volume Profile (VPOC)', tier: 'T2', color: '#a78bfa', q: 'What is Volume Profile (VPOC & Value Area)?' },
+      { key: 'fib', label: 'Fibonacci Retrace', tier: 'T5', color: '#eab308', q: 'What is Fibonacci Retracement & Extension Levels?' },
+      { key: 'pivots', label: 'Pivot Points (PP/R/S)', tier: 'T5', color: '#94a3b8', q: 'What is Pivot Points (Classic & Camarilla)?' },
+    ],
+  },
+  {
+    title: 'Slot 4 · Volume Pane',
+    hint: 'First-Order Liquidity',
+    items: [
+      { key: 'volume', label: 'Volume Histogram', tier: 'T1', color: '#22c55e', q: 'What is Volume Histogram Confirmation & Climax Spikes?' },
+    ],
+  },
+];
+
+const LOWER_PANE_OPTIONS = [
+  { key: 'none', label: 'Off (Clean)', tier: '', q: '' },
+  { key: 'atr14', label: 'ATR (14)', tier: 'T1', q: 'What is Average True Range (ATR)?' },
+  { key: 'rvol', label: 'RVOL (20)', tier: 'T1', q: 'What is Relative Volume (RVOL) Participation Ratio?' },
+  { key: 'rsi14', label: 'RSI (14)', tier: 'T3', q: 'What is Relative Strength Index (RSI 14)?' },
+  { key: 'macd', label: 'MACD (12,26,9)', tier: 'T3', q: 'What is MACD (Moving Average Convergence Divergence)?' },
+  { key: 'adx', label: 'ADX / DMI (14)', tier: 'T3', q: 'What is ADX & DMI (Average Directional Index)?' },
+  { key: 'obv', label: 'OBV', tier: 'T3', q: 'What is On-Balance Volume (OBV)?' },
+  { key: 'mfi14', label: 'MFI (14)', tier: 'T4', q: 'What is Money Flow Index (MFI) & Chaikin Money Flow (CMF)?' },
+  { key: 'cmf20', label: 'CMF (20)', tier: 'T4', q: 'What is Money Flow Index (MFI) & Chaikin Money Flow (CMF)?' },
+  { key: 'roc14', label: 'ROC (14)', tier: 'T4', q: 'What is Rate of Change (ROC) & Time-Series Momentum?' },
+  { key: 'zscore20', label: 'Z-Score (20)', tier: 'T4', q: 'What is Rolling Z-Score & Pair-Spread Mean Reversion?' },
+  { key: 'stoch', label: 'Stochastic (%K/%D)', tier: 'T5', q: 'What is Stochastic Oscillator (%K & %D)?' },
+  { key: 'willr14', label: 'Williams %R (14)', tier: 'T5', q: 'What is Williams %R & Commodity Channel Index (CCI)?' },
+  { key: 'cci20', label: 'CCI (20)', tier: 'T5', q: 'What is Williams %R & Commodity Channel Index (CCI)?' },
+];
+
+const NON_OHLCV_DIRECTORY = [
+  {
+    title: 'Options Greeks, Volatility Surface & Flow',
+    hint: 'Needs Full Options Chain',
+    items: [
+      { label: 'IV Rank (IVR) & IV Percentile (IVP)', tier: 'T1', q: 'What is IV Rank (IVR) & IV Percentile (IVP)?' },
+      { label: 'First-Order Greeks (Δ, Γ, Θ, ν)', tier: 'T1', q: 'What is Delta and Gamma Sensitivity?' },
+      { label: 'Expected Move (1-SD Straddle)', tier: 'T2', q: 'What is Expected Move (1-SD Straddle Implied Range)?' },
+      { label: 'Volatility Term Structure & Skew', tier: 'T2', q: 'What is Volatility Term Structure & Option Skew?' },
+      { label: 'Realized (HV) vs Implied Vol (VRP)', tier: 'T2', q: 'What is Realized Volatility (HV) vs. Implied Volatility (VRP)?' },
+      { label: 'Dealer Gamma Exposure (GEX)', tier: 'T3', q: 'What is Dealer Gamma Exposure (GEX) & Zero-Gamma Flip?' },
+      { label: 'Open Interest & Vol/OI Ratio', tier: 'T3', q: 'What is Open Interest (OI) & Volume-to-OI Ratio?' },
+      { label: 'Put-Call Ratio (PCR)', tier: 'T3', q: 'What is Put-Call Ratio (Equity & Index PCR)?' },
+      { label: '2nd-Order Greeks (Vanna/Charm/Vomma)', tier: 'T4', q: 'What is Second-Order Options Greeks (Vanna, Charm & Vomma)?' },
+      { label: 'Max Pain (Expiration Strike)', tier: 'T5', q: 'What is Max Pain (Option Expiration Strike)?' },
+      { label: 'Unusual Options Activity (UOA)', tier: 'T5', q: 'What is Unusual Options Activity (UOA) Sweeps?' },
+    ],
+  },
+  {
+    title: 'Market Breadth, Microstructure & Macro',
+    hint: 'Needs Exchange / Macro Feed',
+    items: [
+      { label: 'Bid-Ask Spread & Level II Depth', tier: 'T1', q: 'What is Bid-Ask Liquidity Spread?' },
+      { label: 'VIX, VVIX & CBOE SKEW', tier: 'T2', q: 'What is VIX, VVIX & CBOE SKEW Indices?' },
+      { label: 'Relative Strength Line (vs SPY)', tier: 'T2', q: 'What is Relative Strength Line vs. Benchmark (RS Line)?' },
+      { label: 'Advance-Decline Line & % > 50/200 SMA', tier: 'T3', q: 'What is NYSE Advance-Decline Line & % Above 50/200-SMA?' },
+      { label: 'New Highs/Lows & McClellan Osc.', tier: 'T3', q: 'What is New Highs/Lows (NH/NL) & McClellan Oscillator?' },
+      { label: 'NYSE TICK & TRIN (Arms Index)', tier: 'T3', q: 'What is NYSE TICK & TRIN (Arms Index)?' },
+      { label: 'Cumulative Volume Delta (CVD)', tier: 'T3', q: 'What is Cumulative Volume Delta (CVD) & Footprint?' },
+      { label: 'Yield Curve (2s10s) & Credit Spreads', tier: 'T3', q: 'What is Treasury Yield Curve (2s10s) & Credit Spreads?' },
+      { label: 'DXY & Cross-Asset Sector Ratios', tier: 'T4', q: 'What is US Dollar Index (DXY) & Cross-Asset Rotation Ratios?' },
+      { label: 'Dark Pool / Off-Exchange Prints', tier: 'T4', q: 'What is Dark Pool & Off-Exchange Block Print Monitors?' },
+    ],
+  },
+  {
+    title: 'Portfolio Risk, Sizing & Execution',
+    hint: 'Computed in Pre-Trade & Review Tabs',
+    items: [
+      { label: 'Position Risk % & R-Multiple Sizing', tier: 'T1', q: 'What is Disciplined Position Sizing?' },
+      { label: 'Trade Expectancy & Max Drawdown', tier: 'T1', q: 'What is Trade Expectancy (R-Multiple)?' },
+      { label: 'Portfolio Beta-Weighted Delta (BWD)', tier: 'T2', q: 'What is Portfolio Beta-Weighted Delta (BWD)?' },
+      { label: 'Slippage (bps) & Market Impact', tier: 'T2', q: 'What is Execution Slippage and Order-Book Depth?' },
+      { label: 'Sharpe, Sortino, Calmar & Profit Factor', tier: 'T3', q: 'What is Sharpe, Sortino, Calmar Ratios & Profit Factor?' },
+      { label: 'Value at Risk (VaR) & CVaR', tier: 'T4', q: 'What is Value at Risk (VaR) & Conditional VaR (CVaR)?' },
+      { label: 'Half-Kelly Optimal Fraction', tier: 'T4', q: 'What is Half-Kelly Optimal Position Fraction?' },
+    ],
+  },
+];
+
+const ORTHOGONAL_PRESETS = {
+  clean_core: {
+    overlays: { sma20: true, sma50: true, levels: true, volume: true },
+    lower: 'none',
+    label: '🎯 Clean Core (SMA 20/50 + Plan Levels + Volume)',
+  },
+  vol_squeeze: {
+    overlays: { ema9: true, ema21: true, bb: true, keltner: true, levels: true, volume: true },
+    lower: 'atr14',
+    label: '⚡ Volatility Squeeze (EMA 9/21 + Bollinger + Keltner + ATR 14)',
+  },
+  inst_fair_value: {
+    overlays: { vwap: true, volProfile: true, levels: true, volume: true },
+    lower: 'rsi14',
+    label: '🏛️ Institutional Fair Value (VWAP ±σ + Volume Profile + RSI 14)',
+  },
+  trend_regime: {
+    overlays: { sma50: true, sma200: true, supertrend: true, levels: true, volume: true },
+    lower: 'adx',
+    label: '📈 Trend & Regime Filter (SMA 50/200 + Supertrend + ADX/DMI 14)',
+  },
+};
+
+function applyOrthogonalPreset(presetKey) {
+  const p = ORTHOGONAL_PRESETS[presetKey];
+  if (!p) return;
+  Object.keys(candleOverlays).forEach((k) => { candleOverlays[k] = Boolean(p.overlays[k]); });
+  activeLowerPane = p.lower;
+  syncChartToolbarButtons();
+  renderInstrumentStudioBody();
+  renderCandlestickChart();
+  if (candleData?.candles?.length) renderOhlcHud(candleData.candles.length - 1);
+  toast(`Applied preset: ${p.label}`);
 }
 
-function computeBollingerSeries(candles, period = 20, mult = 2) {
-  const upper = new Array(candles.length).fill(null);
-  const lower = new Array(candles.length).fill(null);
-  for (let i = period - 1; i < candles.length; i += 1) {
-    let mean = 0;
-    for (let j = i - period + 1; j <= i; j += 1) mean += candles[j].c;
-    mean /= period;
-    let varSum = 0;
-    for (let j = i - period + 1; j <= i; j += 1) {
-      const d = candles[j].c - mean;
-      varSum += d * d;
-    }
-    const sd = Math.sqrt(varSum / period);
-    upper[i] = mean + mult * sd;
-    lower[i] = mean - mult * sd;
-  }
-  return { upper, lower };
+function syncChartToolbarButtons() {
+  document.querySelectorAll('.chart-toggle[data-overlay]').forEach((btn) => {
+    btn.classList.toggle('on', Boolean(candleOverlays[btn.dataset.overlay]));
+  });
+  const activeCount = Object.values(candleOverlays).filter(Boolean).length + (activeLowerPane !== 'none' ? 1 : 0);
+  const studioBtn = document.getElementById('btnToggleInstrumentStudio');
+  if (studioBtn) studioBtn.textContent = `📊 Instruments (${activeCount} on · 55 total) ▾`;
 }
 
-function computeVwapSeries(candles) {
-  const out = new Array(candles.length).fill(null);
-  let cumPv = 0;
-  let cumV = 0;
-  for (let i = 0; i < candles.length; i += 1) {
-    const c = candles[i];
-    const tp = (c.h + c.l + c.c) / 3;
-    const v = Math.max(0, Number(c.v || 0));
-    if (v > 0) {
-      cumPv += tp * v;
-      cumV += v;
-    }
-    if (cumV > 0) out[i] = cumPv / cumV;
+function updateOrthogonalityNotice() {
+  const box = document.getElementById('chartOrthogonalityNotice');
+  if (!box) return;
+  const warnings = [];
+  const activeTrends = ['sma20', 'sma50', 'sma200', 'ema9', 'ema21', 'supertrend', 'ichimoku', 'psar'].filter((k) => candleOverlays[k]);
+  if (candleOverlays.ichimoku && (candleOverlays.sma20 || candleOverlays.sma50 || candleOverlays.ema9 || candleOverlays.ema21)) {
+    warnings.push('Ichimoku Cloud is already a self-contained moving-average dashboard — stacking SMAs/EMAs adds clutter.');
+  } else if (activeTrends.length >= 4) {
+    warnings.push(`${activeTrends.length} trend overlays active simultaneously — keep 1–2 trend baselines for clean price visibility.`);
   }
-  return out;
+  const activeEnvs = ['bb', 'keltner', 'donchian'].filter((k) => candleOverlays[k]);
+  if (activeEnvs.length >= 3) {
+    warnings.push('3 volatility channels active (Bollinger + Keltner + Donchian) — pair at most BB + Keltner for squeeze checks.');
+  }
+  if (['stoch', 'willr14', 'cci20'].includes(activeLowerPane)) {
+    warnings.push(`Tier 5 Situational Oscillator (${activeLowerPane.toUpperCase()}): largely overlaps RSI(14) — note applicability limits in trending markets.`);
+  }
+  if (candleOverlays.sma200 && candleData?.candles?.length < 200) {
+    warnings.push(`SMA 200 requires 200+ bars (current view has ${candleData.candles.length}) — switch timeframe to 1Y to view SMA 200.`);
+  }
+
+  if (warnings.length) {
+    box.classList.add('active');
+    box.innerHTML = `
+      <span><b>⚖️ Orthogonality &amp; Applicability Note:</b> ${escHtml(warnings.join(' · '))}</span>
+      <button type="button" class="explain-btn" data-explain="Why is stacking multiple correlated momentum oscillators misleading?">? Why Orthogonality Matters</button>
+    `;
+  } else {
+    box.classList.remove('active');
+    box.innerHTML = '';
+  }
 }
 
-function computeAtrSeries(candles, period = 14) {
-  const out = new Array(candles.length).fill(null);
-  const trs = [];
-  for (let i = 0; i < candles.length; i += 1) {
-    const c = candles[i];
-    const prevC = i > 0 ? candles[i - 1].c : c.o;
-    const tr = Math.max(c.h - c.l, Math.abs(c.h - prevC), Math.abs(c.l - prevC));
-    trs.push(tr);
-    if (i === period - 1) {
-      out[i] = trs.reduce((a, b) => a + b, 0) / period;
-    } else if (i >= period && out[i - 1] != null) {
-      out[i] = ((out[i - 1] * (period - 1)) + tr) / period;
-    }
+function renderInstrumentStudioBody() {
+  const host = document.getElementById('instStudioBody');
+  if (!host) return;
+  if (instStudioTab === 'ref_directory') {
+    host.innerHTML = `
+      <div class="muted" style="font-size:11px;margin-bottom:8px;">
+        These 28 instruments depend on data beyond a single stock's OHLCV bars (options chains, exchange-wide breadth, or multi-trade portfolios). Click any item to inspect its formal TBox definition, AST formula, and voice walkthrough in the <b>Online Trading Guide</b>:
+      </div>
+      <div class="inst-grid">
+        ${NON_OHLCV_DIRECTORY.map((grp) => `
+          <div class="inst-slot">
+            <div class="inst-slot-title"><span>${escHtml(grp.title)}</span><span class="muted" style="font-size:9.5px;text-transform:none;">${escHtml(grp.hint)}</span></div>
+            <div class="inst-items">
+              ${grp.items.map((it) => `
+                <button type="button" class="inst-pill" data-explain="${escHtml(it.q)}">
+                  <span class="tier-tag ${it.tier.toLowerCase()}">${it.tier}</span>
+                  <span>${escHtml(it.label)}</span>
+                  <span style="color:#7dd3fc;">?</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+    return;
   }
-  return out;
+
+  host.innerHTML = `
+    <div class="inst-grid">
+      ${LIVE_OVERLAY_SLOTS.map((slot) => `
+        <div class="inst-slot">
+          <div class="inst-slot-title"><span>${escHtml(slot.title)}</span><span class="muted" style="font-size:9.5px;text-transform:none;">${escHtml(slot.hint)}</span></div>
+          <div class="inst-items">
+            ${slot.items.map((it) => {
+              const on = Boolean(candleOverlays[it.key]);
+              const tCls = it.tier === 'T5' ? 't5' : '';
+              return `
+                <span class="inst-pill ${on ? 'on' : ''} ${tCls}" data-studio-overlay="${escHtml(it.key)}">
+                  <span class="tier-tag ${it.tier.toLowerCase()}">${it.tier}</span>
+                  <span>${escHtml(it.label)}</span>
+                  <button type="button" class="explain-btn" style="padding:0 4px;font-size:9.5px;" data-explain="${escHtml(it.q)}" title="Explain ${escHtml(it.label)}">?</button>
+                </span>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `).join('')}
+      <div class="inst-slot" style="grid-column: 1 / -1;">
+        <div class="inst-slot-title">
+          <span>Slot 5 · Lower Diagnostic / Oscillator Pane (Pick 1 — Prevents Redundant Stacking)</span>
+          <span class="muted" style="font-size:9.5px;text-transform:none;">Renders live sub-pane below Volume</span>
+        </div>
+        <div class="inst-items">
+          ${LOWER_PANE_OPTIONS.map((opt) => {
+            const on = activeLowerPane === opt.key;
+            const tCls = opt.tier === 'T5' ? 't5' : '';
+            return `
+              <span class="inst-pill ${on ? 'on' : ''} ${tCls}" data-studio-lower="${escHtml(opt.key)}">
+                ${opt.tier ? `<span class="tier-tag ${opt.tier.toLowerCase()}">${opt.tier}</span>` : ''}
+                <span>${escHtml(opt.label)}</span>
+                ${opt.q ? `<button type="button" class="explain-btn" style="padding:0 4px;font-size:9.5px;" data-explain="${escHtml(opt.q)}" title="Explain ${escHtml(opt.label)}">?</button>` : ''}
+              </span>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+
+  host.querySelectorAll('[data-studio-overlay]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      if (ev.target?.closest?.('[data-explain]')) return;
+      const key = el.dataset.studioOverlay;
+      candleOverlays[key] = !candleOverlays[key];
+      syncChartToolbarButtons();
+      renderInstrumentStudioBody();
+      renderCandlestickChart();
+      if (candleData?.candles?.length) renderOhlcHud(candleData.candles.length - 1);
+    });
+  });
+  host.querySelectorAll('[data-studio-lower]').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      if (ev.target?.closest?.('[data-explain]')) return;
+      activeLowerPane = el.dataset.studioLower;
+      syncChartToolbarButtons();
+      renderInstrumentStudioBody();
+      renderCandlestickChart();
+      if (candleData?.candles?.length) renderOhlcHud(candleData.candles.length - 1);
+    });
+  });
 }
 
-function computeRsiSeries(candles, period = 14) {
-  const out = new Array(candles.length).fill(null);
-  if (candles.length <= period) return out;
-  let avgGain = 0;
-  let avgLoss = 0;
-  for (let i = 1; i <= period; i += 1) {
-    const ch = candles[i].c - candles[i - 1].c;
-    if (ch > 0) avgGain += ch;
-    else avgLoss += Math.abs(ch);
+function renderDynamicLegend() {
+  const leg = document.getElementById('chartDynamicLegend');
+  if (!leg) return;
+  const items = [
+    `<span><span class="legend-dot" style="background:#22c55e;"></span>Bullish</span>`,
+    `<span><span class="legend-dot" style="background:#ef4444;"></span>Bearish</span>`,
+  ];
+  const colorMap = [
+    ['sma20', '#38bdf8', 'SMA 20'], ['sma50', '#f59e0b', 'SMA 50'], ['sma200', '#e2e8f0', 'SMA 200'],
+    ['ema9', '#34d399', 'EMA 9'], ['ema21', '#fb7185', 'EMA 21'], ['supertrend', '#22c55e', 'Supertrend'],
+    ['ichimoku', '#818cf8', 'Ichimoku Cloud'], ['psar', '#facc15', 'Parabolic SAR'],
+    ['bb', '#c084fc', 'Bollinger (20,2σ)'], ['keltner', '#fb923c', 'Keltner (20,2×ATR)'], ['donchian', '#60a5fa', 'Donchian (20)'],
+    ['vwap', '#2dd4bf', 'VWAP ±σ'], ['avwap', '#f472b6', 'Anchored VWAP'], ['volProfile', '#a78bfa', 'Volume Profile (VPOC/VA)'],
+    ['fib', '#eab308', 'Fibonacci'], ['pivots', '#94a3b8', 'Pivots'],
+    ['levels', '#38bdf8', 'Plan Levels (E/S/T)'],
+  ];
+  for (const [k, col, lbl] of colorMap) {
+    if (candleOverlays[k]) items.push(`<span><span class="legend-dot" style="background:${col};"></span>${lbl}</span>`);
   }
-  avgGain /= period;
-  avgLoss /= period;
-  out[period] = avgLoss === 0 ? 100 : 100 - (100 / (1 + (avgGain / avgLoss)));
-  for (let i = period + 1; i < candles.length; i += 1) {
-    const ch = candles[i].c - candles[i - 1].c;
-    const g = ch > 0 ? ch : 0;
-    const l = ch < 0 ? Math.abs(ch) : 0;
-    avgGain = ((avgGain * (period - 1)) + g) / period;
-    avgLoss = ((avgLoss * (period - 1)) + l) / period;
-    out[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + (avgGain / avgLoss)));
+  if (activeLowerPane !== 'none') {
+    const opt = LOWER_PANE_OPTIONS.find((o) => o.key === activeLowerPane);
+    if (opt) items.push(`<span style="color:#7dd3fc;"><b>Sub-Pane:</b> ${escHtml(opt.label)}</span>`);
   }
-  return out;
+  leg.innerHTML = items.join('');
 }
 
 function formatCompactVol(v) {
@@ -1499,6 +1739,31 @@ function readPlanPriceLevels() {
   return levels;
 }
 
+function formatLowerReadout(idx) {
+  if (!candleInd || activeLowerPane === 'none') return '';
+  const k = activeLowerPane;
+  if (k === 'atr14' && candleInd.atr14[idx] != null) return `ATR(14) $${candleInd.atr14[idx].toFixed(2)}`;
+  if (k === 'rvol' && candleInd.rvol[idx] != null) return `RVOL ${candleInd.rvol[idx].toFixed(2)}×`;
+  if (k === 'rsi14' && candleInd.rsi14[idx] != null) return `RSI(14) ${candleInd.rsi14[idx].toFixed(1)}`;
+  if (k === 'macd' && candleInd.macd.macd[idx] != null) {
+    const m = candleInd.macd.macd[idx].toFixed(2);
+    const s = candleInd.macd.signal[idx] != null ? candleInd.macd.signal[idx].toFixed(2) : '—';
+    return `MACD ${m} / Sig ${s}`;
+  }
+  if (k === 'adx' && candleInd.adx.adx[idx] != null) {
+    return `ADX ${candleInd.adx.adx[idx].toFixed(1)} (+DI ${candleInd.adx.plusDi[idx]?.toFixed(1) ?? '—'} / -DI ${candleInd.adx.minusDi[idx]?.toFixed(1) ?? '—'})`;
+  }
+  if (k === 'obv' && candleInd.obv[idx] != null) return `OBV ${formatCompactVol(candleInd.obv[idx])}`;
+  if (k === 'mfi14' && candleInd.mfi14[idx] != null) return `MFI(14) ${candleInd.mfi14[idx].toFixed(1)}`;
+  if (k === 'cmf20' && candleInd.cmf20[idx] != null) return `CMF(20) ${candleInd.cmf20[idx].toFixed(3)}`;
+  if (k === 'roc14' && candleInd.roc14[idx] != null) return `ROC(14) ${candleInd.roc14[idx].toFixed(2)}%`;
+  if (k === 'zscore20' && candleInd.zscore20[idx] != null) return `Z(20) ${candleInd.zscore20[idx].toFixed(2)}σ`;
+  if (k === 'stoch' && candleInd.stoch.k[idx] != null) return `Stoch %K ${candleInd.stoch.k[idx].toFixed(1)} / %D ${candleInd.stoch.d[idx]?.toFixed(1) ?? '—'}`;
+  if (k === 'willr14' && candleInd.willr14[idx] != null) return `Will%R ${candleInd.willr14[idx].toFixed(1)}`;
+  if (k === 'cci20' && candleInd.cci20[idx] != null) return `CCI(20) ${candleInd.cci20[idx].toFixed(1)}`;
+  return '';
+}
+
 function renderOhlcHud(idx) {
   const hud = document.getElementById('chartOhlcHud');
   if (!hud || !candleData || !Array.isArray(candleData.candles) || !candleData.candles.length) return;
@@ -1514,6 +1779,7 @@ function renderOhlcHud(idx) {
   const vw = candleVwap[i];
   const atr = candleAtr14[i];
   const rsi = candleRsi14[i];
+  const lowerTxt = formatLowerReadout(i);
   const sign = diff >= 0 ? '+' : '';
   const rsiCol = rsi != null ? (rsi >= 70 ? '#f87171' : (rsi <= 30 ? '#4ade80' : '#e2e8f0')) : '#94a3b8';
   hud.innerHTML = `
@@ -1527,63 +1793,201 @@ function renderOhlcHud(idx) {
       <span>Vol <b>${formatCompactVol(c.v)}</b></span>
     </span>
     <span style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-      ${s20 != null ? `<span style="color:#38bdf8;">SMA20 $${s20.toFixed(2)}</span>` : ''}
-      ${s50 != null ? `<span style="color:#f59e0b;">SMA50 $${s50.toFixed(2)}</span>` : ''}
+      ${candleOverlays.sma20 && s20 != null ? `<span style="color:#38bdf8;">SMA20 $${s20.toFixed(2)}</span>` : ''}
+      ${candleOverlays.sma50 && s50 != null ? `<span style="color:#f59e0b;">SMA50 $${s50.toFixed(2)}</span>` : ''}
       ${candleOverlays.vwap && vw != null ? `<span style="color:#2dd4bf;">VWAP $${vw.toFixed(2)}</span>` : ''}
+      ${lowerTxt ? `<span style="color:#c4b5fd;font-weight:700;">${escHtml(lowerTxt)}</span>` : ''}
       ${atr != null ? `<button type="button" class="explain-btn" style="padding:1px 6px;font-size:10.5px;" data-explain="What is Average True Range (ATR)?">ATR(14) $${atr.toFixed(2)} ?</button>` : ''}
       ${rsi != null ? `<button type="button" class="explain-btn" style="padding:1px 6px;font-size:10.5px;color:${rsiCol};" data-explain="What is Relative Strength Index (RSI 14)?">RSI(14) ${rsi.toFixed(1)} ?</button>` : ''}
     </span>
   `;
 }
 
+function renderLowerDiagnosticPane(parts, { padL, W, padR, plotW, subTop, subH, n, xOf, bodyW }) {
+  if (!candleInd || activeLowerPane === 'none') return;
+  const k = activeLowerPane;
+  const opt = LOWER_PANE_OPTIONS.find((o) => o.key === k) || { label: k.toUpperCase() };
+  parts.push(`<line x1="${padL}" y1="${subTop - 6}" x2="${W - padR}" y2="${subTop - 6}" stroke="#334155" stroke-width="1" />`);
+  parts.push(`<text x="${padL + 4}" y="${subTop + 6}" fill="#7dd3fc" font-size="9.5" font-weight="700" font-family="ui-monospace, monospace">${escHtml(opt.label)}</text>`);
+
+  const drawSubLine = (arr, yFn, color, width = 1.5) => {
+    const pts = [];
+    for (let i = 0; i < n; i += 1) {
+      if (arr[i] == null || !Number.isFinite(arr[i])) continue;
+      pts.push(`${xOf(i).toFixed(1)},${yFn(arr[i]).toFixed(1)}`);
+    }
+    if (pts.length > 1) parts.push(`<polyline fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" points="${pts.join(' ')}" />`);
+  };
+
+  const drawRefLines = (refs, yFn) => {
+    for (const [val, col, lbl] of refs) {
+      const y = yFn(val);
+      parts.push(`<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${col}" stroke-width="0.9" stroke-dasharray="3,3" opacity="0.65" />`);
+      parts.push(`<text x="${W - padR + 6}" y="${(y + 3).toFixed(1)}" fill="${col}" font-size="9" font-family="ui-monospace, monospace">${lbl}</text>`);
+    }
+  };
+
+  const rangeOf = (seriesList, fixedMin = null, fixedMax = null) => {
+    let mn = fixedMin != null ? fixedMin : Infinity;
+    let mx = fixedMax != null ? fixedMax : -Infinity;
+    if (fixedMin == null || fixedMax == null) {
+      for (const s of seriesList) {
+        for (const v of s) {
+          if (v == null || !Number.isFinite(v)) continue;
+          if (fixedMin == null && v < mn) mn = v;
+          if (fixedMax == null && v > mx) mx = v;
+        }
+      }
+    }
+    if (!Number.isFinite(mn) || !Number.isFinite(mx)) { mn = 0; mx = 1; }
+    if (mx - mn < 1e-6) { mx += 1; mn -= 1; }
+    const pad = (fixedMin == null && fixedMax == null) ? (mx - mn) * 0.1 : 0;
+    const lo = mn - pad;
+    const hi = mx + pad;
+    const yFn = (v) => subTop + 10 + ((hi - v) / (hi - lo)) * (subH - 14);
+    return { lo, hi, yFn };
+  };
+
+  if (k === 'rsi14' || k === 'mfi14') {
+    const { yFn } = rangeOf([], 0, 100);
+    const hiRef = k === 'rsi14' ? 70 : 80;
+    const loRef = k === 'rsi14' ? 30 : 20;
+    drawRefLines([[hiRef, '#f87171', String(hiRef)], [50, '#64748b', '50'], [loRef, '#4ade80', String(loRef)]], yFn);
+    drawSubLine(k === 'rsi14' ? candleInd.rsi14 : candleInd.mfi14, yFn, '#38bdf8', 1.6);
+  } else if (k === 'stoch') {
+    const { yFn } = rangeOf([], 0, 100);
+    drawRefLines([[80, '#f87171', '80'], [50, '#64748b', '50'], [20, '#4ade80', '20']], yFn);
+    drawSubLine(candleInd.stoch.k, yFn, '#38bdf8', 1.5);
+    drawSubLine(candleInd.stoch.d, yFn, '#f59e0b', 1.3);
+  } else if (k === 'willr14') {
+    const { yFn } = rangeOf([], -100, 0);
+    drawRefLines([[-20, '#f87171', '-20'], [-50, '#64748b', '-50'], [-80, '#4ade80', '-80']], yFn);
+    drawSubLine(candleInd.willr14, yFn, '#c084fc', 1.5);
+  } else if (k === 'adx') {
+    const { yFn } = rangeOf([], 0, 65);
+    drawRefLines([[40, '#f59e0b', '40'], [25, '#94a3b8', '25']], yFn);
+    drawSubLine(candleInd.adx.plusDi, yFn, '#22c55e', 1.2);
+    drawSubLine(candleInd.adx.minusDi, yFn, '#ef4444', 1.2);
+    drawSubLine(candleInd.adx.adx, yFn, '#f8fafc', 1.7);
+  } else if (k === 'macd') {
+    const { yFn } = rangeOf([candleInd.macd.macd, candleInd.macd.signal, candleInd.macd.hist]);
+    const y0 = yFn(0);
+    drawRefLines([[0, '#64748b', '0.0']], yFn);
+    for (let i = 0; i < n; i += 1) {
+      const h = candleInd.macd.hist[i];
+      if (h == null) continue;
+      const yv = yFn(h);
+      const top = Math.min(y0, yv);
+      const bh = Math.max(1, Math.abs(yv - y0));
+      parts.push(`<rect x="${(xOf(i) - bodyW / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${h >= 0 ? 'rgba(34,197,94,0.45)' : 'rgba(239,68,68,0.45)'}" />`);
+    }
+    drawSubLine(candleInd.macd.macd, yFn, '#38bdf8', 1.5);
+    drawSubLine(candleInd.macd.signal, yFn, '#f59e0b', 1.4);
+  } else if (k === 'rvol') {
+    const { hi, yFn } = rangeOf([candleInd.rvol], 0, null);
+    drawRefLines([[2, '#f59e0b', '2.0x'], [1, '#64748b', '1.0x']], yFn);
+    const y0 = yFn(0);
+    for (let i = 0; i < n; i += 1) {
+      const rv = candleInd.rvol[i];
+      if (rv == null) continue;
+      const yv = yFn(rv);
+      const fill = rv >= 2 ? 'rgba(245,158,11,0.72)' : (rv >= 1 ? 'rgba(56,189,248,0.55)' : 'rgba(148,163,184,0.32)');
+      parts.push(`<rect x="${(xOf(i) - bodyW / 2).toFixed(1)}" y="${yv.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${Math.max(1, y0 - yv).toFixed(1)}" fill="${fill}" />`);
+    }
+    parts.push(`<text x="${W - padR + 6}" y="${subTop + 14}" fill="#94a3b8" font-size="9" font-family="ui-monospace, monospace">${hi.toFixed(1)}x</text>`);
+  } else if (k === 'cmf20') {
+    const { yFn } = rangeOf([candleInd.cmf20], -0.5, 0.5);
+    const y0 = yFn(0);
+    drawRefLines([[0.2, '#4ade80', '+0.2'], [0, '#64748b', '0'], [-0.2, '#f87171', '-0.2']], yFn);
+    for (let i = 0; i < n; i += 1) {
+      const v = candleInd.cmf20[i];
+      if (v == null) continue;
+      const yv = yFn(Math.max(-0.5, Math.min(0.5, v)));
+      parts.push(`<rect x="${(xOf(i) - bodyW / 2).toFixed(1)}" y="${Math.min(y0, yv).toFixed(1)}" width="${bodyW.toFixed(1)}" height="${Math.max(1, Math.abs(yv - y0)).toFixed(1)}" fill="${v >= 0 ? 'rgba(34,197,94,0.5)' : 'rgba(239,68,68,0.5)'}" />`);
+    }
+  } else if (k === 'zscore20') {
+    const { yFn } = rangeOf([candleInd.zscore20], -3, 3);
+    drawRefLines([[2, '#f87171', '+2σ'], [0, '#64748b', '0σ'], [-2, '#4ade80', '-2σ']], yFn);
+    drawSubLine(candleInd.zscore20.map((v) => (v == null ? null : Math.max(-3, Math.min(3, v)))), yFn, '#a78bfa', 1.6);
+  } else if (k === 'cci20') {
+    const { yFn } = rangeOf([candleInd.cci20], -220, 220);
+    drawRefLines([[100, '#f87171', '+100'], [0, '#64748b', '0'], [-100, '#4ade80', '-100']], yFn);
+    drawSubLine(candleInd.cci20.map((v) => (v == null ? null : Math.max(-220, Math.min(220, v)))), yFn, '#facc15', 1.5);
+  } else {
+    // atr14, obv, roc14
+    const series = k === 'atr14' ? candleInd.atr14 : (k === 'obv' ? candleInd.obv : candleInd.roc14);
+    const { lo, hi, yFn } = rangeOf([series]);
+    if (k === 'roc14') drawRefLines([[0, '#64748b', '0%']], yFn);
+    const col = k === 'atr14' ? '#f59e0b' : (k === 'obv' ? '#2dd4bf' : '#38bdf8');
+    drawSubLine(series, yFn, col, 1.6);
+    const fmt = (v) => (k === 'atr14' ? `$${v.toFixed(2)}` : (k === 'obv' ? formatCompactVol(v) : `${v.toFixed(1)}%`));
+    parts.push(`<text x="${W - padR + 6}" y="${subTop + 14}" fill="#94a3b8" font-size="9" font-family="ui-monospace, monospace">${fmt(hi)}</text>`);
+    parts.push(`<text x="${W - padR + 6}" y="${subTop + subH - 2}" fill="#94a3b8" font-size="9" font-family="ui-monospace, monospace">${fmt(lo)}</text>`);
+  }
+}
+
 function renderCandlestickChart() {
   const svg = document.getElementById('candleChartSvg');
   if (!svg) return;
-  if (!candleData || !Array.isArray(candleData.candles) || !candleData.candles.length) {
+  updateOrthogonalityNotice();
+  renderDynamicLegend();
+
+  if (!candleData || !Array.isArray(candleData.candles) || !candleData.candles.length || !candleInd) {
+    svg.setAttribute('viewBox', '0 0 920 310');
     svg.innerHTML = `<text x="460" y="155" text-anchor="middle" fill="#94a3b8" font-size="13" font-family="ui-monospace, monospace">Loading candlestick data...</text>`;
     return;
   }
 
   const candles = candleData.candles;
   const n = candles.length;
+  const hasLower = activeLowerPane !== 'none';
   const W = 920;
-  const H = 310;
+  const H = hasLower ? 415 : 310;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
   const padL = 12;
   const padR = 76;
   const padT = 14;
-  const padB = 26;
+  const padB = 24;
   const plotW = W - padL - padR;
   const volOn = Boolean(candleOverlays.volume);
+  const subH = hasLower ? 94 : 0;
+  const volH = volOn ? 52 : 0;
   const priceTop = padT;
-  const priceH = volOn ? 198 : (H - padT - padB);
+  const priceH = H - padT - padB - (volOn ? volH + 12 : 0) - (hasLower ? subH + 12 : 0);
   const priceBot = priceTop + priceH;
   const volTop = priceBot + 12;
-  const volH = volOn ? (H - padB - volTop) : 0;
+  const subTop = volOn ? (volTop + volH + 12) : (priceBot + 12);
 
   let minP = Infinity;
   let maxP = -Infinity;
   let maxVol = 1;
+  const includeSeries = (arr) => {
+    for (let i = 0; i < n; i += 1) {
+      const v = arr?.[i];
+      if (v == null || !Number.isFinite(v)) continue;
+      if (v < minP) minP = v;
+      if (v > maxP) maxP = v;
+    }
+  };
   for (let i = 0; i < n; i += 1) {
     if (candles[i].l < minP) minP = candles[i].l;
     if (candles[i].h > maxP) maxP = candles[i].h;
     if (candles[i].v > maxVol) maxVol = candles[i].v;
-    if (candleOverlays.sma20 && candleSma20[i] != null) {
-      if (candleSma20[i] < minP) minP = candleSma20[i];
-      if (candleSma20[i] > maxP) maxP = candleSma20[i];
-    }
-    if (candleOverlays.sma50 && candleSma50[i] != null) {
-      if (candleSma50[i] < minP) minP = candleSma50[i];
-      if (candleSma50[i] > maxP) maxP = candleSma50[i];
-    }
-    if (candleOverlays.bb && candleBbUpper[i] != null && candleBbLower[i] != null) {
-      if (candleBbLower[i] < minP) minP = candleBbLower[i];
-      if (candleBbUpper[i] > maxP) maxP = candleBbUpper[i];
-    }
-    if (candleOverlays.vwap && candleVwap[i] != null) {
-      if (candleVwap[i] < minP) minP = candleVwap[i];
-      if (candleVwap[i] > maxP) maxP = candleVwap[i];
-    }
   }
+  if (candleOverlays.sma20) includeSeries(candleInd.sma20);
+  if (candleOverlays.sma50) includeSeries(candleInd.sma50);
+  if (candleOverlays.sma200) includeSeries(candleInd.sma200);
+  if (candleOverlays.ema9) includeSeries(candleInd.ema9);
+  if (candleOverlays.ema21) includeSeries(candleInd.ema21);
+  if (candleOverlays.bb) { includeSeries(candleInd.bb.upper); includeSeries(candleInd.bb.lower); }
+  if (candleOverlays.keltner) { includeSeries(candleInd.keltner.upper); includeSeries(candleInd.keltner.lower); }
+  if (candleOverlays.donchian) { includeSeries(candleInd.donchian.upper); includeSeries(candleInd.donchian.lower); }
+  if (candleOverlays.vwap) { includeSeries(candleInd.vwap.up2); includeSeries(candleInd.vwap.lo2); }
+  if (candleOverlays.avwap) includeSeries(candleInd.avwap.line);
+  if (candleOverlays.supertrend) includeSeries(candleInd.supertrend.line);
+  if (candleOverlays.ichimoku) { includeSeries(candleInd.ichimoku.spanA); includeSeries(candleInd.ichimoku.spanB); }
+  if (candleOverlays.psar) includeSeries(candleInd.psar.sar);
 
   const planLevels = candleOverlays.levels ? readPlanPriceLevels() : [];
   const baseSpan = Math.max(maxP - minP, maxP * 0.02, 1);
@@ -1621,7 +2025,26 @@ function renderCandlestickChart() {
     parts.push(`<text x="${W - padR + 6}" y="${(y + 3.5).toFixed(1)}" fill="#94a3b8" font-size="10.5" font-family="ui-monospace, monospace">$${price.toFixed(2)}</text>`);
   }
 
-  // Risk & Reward shading between Entry/Stop/Target when all 3 are in range
+  // Volume Profile (horizontal bars along right edge + VPOC & Value Area)
+  if (candleOverlays.volProfile && candleInd.volProfile?.bins?.length) {
+    const vp = candleInd.volProfile;
+    const maxW = Math.min(110, plotW * 0.16);
+    for (const b of vp.bins) {
+      const y1 = yOf(b.high);
+      const y2 = yOf(b.low);
+      const bw = Math.max(1, (b.vol / vp.maxBinVol) * maxW);
+      const inVa = b.mid >= vp.val && b.mid <= vp.vah;
+      const fill = inVa ? 'rgba(167,139,250,0.26)' : 'rgba(148,163,184,0.14)';
+      parts.push(`<rect x="${(W - padR - bw).toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1.5, y2 - y1 - 0.8).toFixed(1)}" fill="${fill}" />`);
+    }
+    if (vp.vpoc != null) {
+      const yp = yOf(vp.vpoc);
+      parts.push(`<line x1="${padL}" y1="${yp.toFixed(1)}" x2="${W - padR}" y2="${yp.toFixed(1)}" stroke="#a78bfa" stroke-width="1.3" stroke-dasharray="5,3" opacity="0.85" />`);
+      parts.push(`<text x="${W - padR - 6}" y="${(yp - 3).toFixed(1)}" text-anchor="end" fill="#c4b5fd" font-size="9.5" font-family="ui-monospace, monospace">VPOC $${vp.vpoc.toFixed(2)}</text>`);
+    }
+  }
+
+  // Risk & Reward shading between Entry/Stop/Target
   const lvEntry = inRangeLevels.find((l) => l.key === 'entry');
   const lvStop = inRangeLevels.find((l) => l.key === 'stop');
   const lvTarget = inRangeLevels.find((l) => l.key === 'target');
@@ -1636,20 +2059,57 @@ function renderCandlestickChart() {
     parts.push(`<rect x="${padL}" y="${y1.toFixed(1)}" width="${plotW}" height="${Math.max(1, y2 - y1).toFixed(1)}" fill="rgba(239,68,68,0.07)" />`);
   }
 
-  // Bollinger Bands translucent envelope (drawn behind candles)
-  if (candleOverlays.bb) {
+  const drawBand = (upArr, loArr, stroke, fill, dash = '4,3') => {
     const upPts = [];
     const loPts = [];
     for (let i = 0; i < n; i += 1) {
-      if (candleBbUpper[i] == null || candleBbLower[i] == null) continue;
-      upPts.push(`${xOf(i).toFixed(1)},${yOf(candleBbUpper[i]).toFixed(1)}`);
-      loPts.push(`${xOf(i).toFixed(1)},${yOf(candleBbLower[i]).toFixed(1)}`);
+      if (upArr[i] == null || loArr[i] == null) continue;
+      upPts.push(`${xOf(i).toFixed(1)},${yOf(upArr[i]).toFixed(1)}`);
+      loPts.push(`${xOf(i).toFixed(1)},${yOf(loArr[i]).toFixed(1)}`);
     }
     if (upPts.length > 1) {
-      const poly = [...upPts, ...loPts.slice().reverse()].join(' ');
-      parts.push(`<polygon points="${poly}" fill="rgba(192,132,252,0.08)" />`);
-      parts.push(`<polyline fill="none" stroke="#c084fc" stroke-width="1.25" stroke-dasharray="4,3" opacity="0.88" points="${upPts.join(' ')}" />`);
-      parts.push(`<polyline fill="none" stroke="#c084fc" stroke-width="1.25" stroke-dasharray="4,3" opacity="0.88" points="${loPts.join(' ')}" />`);
+      if (fill) parts.push(`<polygon points="${[...upPts, ...loPts.slice().reverse()].join(' ')}" fill="${fill}" />`);
+      parts.push(`<polyline fill="none" stroke="${stroke}" stroke-width="1.2" stroke-dasharray="${dash}" opacity="0.86" points="${upPts.join(' ')}" />`);
+      parts.push(`<polyline fill="none" stroke="${stroke}" stroke-width="1.2" stroke-dasharray="${dash}" opacity="0.86" points="${loPts.join(' ')}" />`);
+    }
+  };
+  const drawLine = (series, color, width = 1.55, dash = '') => {
+    const pts = [];
+    for (let i = 0; i < n; i += 1) {
+      if (series[i] == null || !Number.isFinite(series[i])) continue;
+      pts.push(`${xOf(i).toFixed(1)},${yOf(series[i]).toFixed(1)}`);
+    }
+    if (pts.length > 1) {
+      parts.push(`<polyline fill="none" stroke="${color}" stroke-width="${width}" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linejoin="round" stroke-linecap="round" opacity="0.92" points="${pts.join(' ')}" />`);
+    }
+  };
+
+  // Channel & Cloud overlays behind candles
+  if (candleOverlays.bb) drawBand(candleInd.bb.upper, candleInd.bb.lower, '#c084fc', 'rgba(192,132,252,0.08)');
+  if (candleOverlays.keltner) drawBand(candleInd.keltner.upper, candleInd.keltner.lower, '#fb923c', 'rgba(251,146,60,0.06)', '2,2');
+  if (candleOverlays.donchian) drawBand(candleInd.donchian.upper, candleInd.donchian.lower, '#60a5fa', 'rgba(96,165,250,0.05)', '5,3');
+  if (candleOverlays.vwap) {
+    drawBand(candleInd.vwap.up2, candleInd.vwap.lo2, '#2dd4bf', 'rgba(45,212,191,0.04)', '2,4');
+    drawBand(candleInd.vwap.up1, candleInd.vwap.lo1, '#2dd4bf', '', '4,4');
+  }
+  if (candleOverlays.ichimoku) {
+    drawBand(candleInd.ichimoku.spanA, candleInd.ichimoku.spanB, '#818cf8', 'rgba(129,140,248,0.12)', '3,2');
+    drawLine(candleInd.ichimoku.tenkan, '#38bdf8', 1.2);
+    drawLine(candleInd.ichimoku.kijun, '#f43f5e', 1.2);
+  }
+  if (candleOverlays.fib && candleInd.fib?.length) {
+    for (const f of candleInd.fib) {
+      const fy = yOf(f.price);
+      parts.push(`<line x1="${padL}" y1="${fy.toFixed(1)}" x2="${W - padR}" y2="${fy.toFixed(1)}" stroke="#eab308" stroke-width="0.9" stroke-dasharray="3,4" opacity="0.6" />`);
+      parts.push(`<text x="${padL + 4}" y="${(fy - 2.5).toFixed(1)}" fill="#fde047" font-size="9" font-family="ui-monospace, monospace">${f.label} ($${f.price.toFixed(2)})</text>`);
+    }
+  }
+  if (candleOverlays.pivots && candleInd.pivots?.length) {
+    for (const pv of candleInd.pivots) {
+      if (pv.price < minP || pv.price > maxP) continue;
+      const py = yOf(pv.price);
+      parts.push(`<line x1="${padL}" y1="${py.toFixed(1)}" x2="${W - padR}" y2="${py.toFixed(1)}" stroke="${pv.color}" stroke-width="0.9" stroke-dasharray="2,3" opacity="0.7" />`);
+      parts.push(`<text x="${W - padR - 4}" y="${(py - 2.5).toFixed(1)}" text-anchor="end" fill="${pv.color}" font-size="9" font-family="ui-monospace, monospace">${pv.label} $${pv.price.toFixed(2)}</text>`);
     }
   }
 
@@ -1683,20 +2143,33 @@ function renderCandlestickChart() {
     parts.push(`<rect x="${(cx - bodyW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${stroke}" rx="0.6" />`);
   }
 
-  // SMA & VWAP polylines
-  const drawLine = (series, color, width = 1.6) => {
-    const pts = [];
+  // Foreground Trend & Fair Value lines
+  if (candleOverlays.sma20) drawLine(candleInd.sma20, '#38bdf8', 1.6);
+  if (candleOverlays.sma50) drawLine(candleInd.sma50, '#f59e0b', 1.6);
+  if (candleOverlays.sma200) drawLine(candleInd.sma200, '#e2e8f0', 1.7);
+  if (candleOverlays.ema9) drawLine(candleInd.ema9, '#34d399', 1.4);
+  if (candleOverlays.ema21) drawLine(candleInd.ema21, '#fb7185', 1.4);
+  if (candleOverlays.vwap) drawLine(candleInd.vwap.vwap, '#2dd4bf', 1.85);
+  if (candleOverlays.avwap) drawLine(candleInd.avwap.line, '#f472b6', 1.7, '4,2');
+
+  if (candleOverlays.supertrend) {
+    for (let i = 1; i < n; i += 1) {
+      const p1 = candleInd.supertrend.line[i - 1];
+      const p2 = candleInd.supertrend.line[i];
+      if (p1 == null || p2 == null) continue;
+      if (candleInd.supertrend.dir[i] !== candleInd.supertrend.dir[i - 1]) continue;
+      const stCol = candleInd.supertrend.dir[i] === 1 ? '#22c55e' : '#ef4444';
+      parts.push(`<line x1="${xOf(i - 1).toFixed(1)}" y1="${yOf(p1).toFixed(1)}" x2="${xOf(i).toFixed(1)}" y2="${yOf(p2).toFixed(1)}" stroke="${stCol}" stroke-width="1.9" />`);
+    }
+  }
+  if (candleOverlays.psar) {
     for (let i = 0; i < n; i += 1) {
-      if (series[i] == null) continue;
-      pts.push(`${xOf(i).toFixed(1)},${yOf(series[i]).toFixed(1)}`);
+      const sv = candleInd.psar.sar[i];
+      if (sv == null) continue;
+      const col = candleInd.psar.dir[i] === 1 ? '#facc15' : '#fb7185';
+      parts.push(`<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(sv).toFixed(1)}" r="${n > 150 ? 1.4 : 2.1}" fill="${col}" />`);
     }
-    if (pts.length > 1) {
-      parts.push(`<polyline fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round" opacity="0.92" points="${pts.join(' ')}" />`);
-    }
-  };
-  if (candleOverlays.sma20) drawLine(candleSma20, '#38bdf8');
-  if (candleOverlays.sma50) drawLine(candleSma50, '#f59e0b');
-  if (candleOverlays.vwap) drawLine(candleVwap, '#2dd4bf', 1.8);
+  }
 
   // Last market price dotted reference line + right pill
   const lastCandle = candles[n - 1];
@@ -1706,7 +2179,7 @@ function renderCandlestickChart() {
   parts.push(`<rect x="${W - padR + 2}" y="${(lastY - 8.5).toFixed(1)}" width="71" height="17" rx="3" fill="${lastColor}" />`);
   parts.push(`<text x="${W - padR + 37.5}" y="${(lastY + 3.5).toFixed(1)}" text-anchor="middle" fill="#052e16" font-weight="800" font-size="10.5" font-family="ui-monospace, monospace">$${lastCandle.c.toFixed(2)}</text>`);
 
-  // Trade Plan horizontal level lines (Entry / Stop / Target / Strike / Breakeven)
+  // Trade Plan horizontal level lines
   for (const lv of inRangeLevels) {
     const ly = yOf(lv.price);
     parts.push(`<line x1="${padL}" y1="${ly.toFixed(1)}" x2="${W - padR}" y2="${ly.toFixed(1)}" stroke="${lv.color}" stroke-width="1.4" stroke-dasharray="6,4" />`);
@@ -1716,11 +2189,15 @@ function renderCandlestickChart() {
     parts.push(`<text x="${padL + 11}" y="${(ly - 5).toFixed(1)}" fill="${lv.color}" font-size="9.5" font-weight="700" font-family="ui-monospace, monospace">${escHtml(tagTxt)}</text>`);
   }
 
-  // Off-range hint if preset entry/stop differs significantly from live exchange price
   if (offRangeLevels.length) {
     const summary = offRangeLevels.map((l) => `${l.label} $${l.price.toFixed(2)}`).join(' · ');
     parts.push(`<rect x="${padL + 6}" y="${priceTop + 4}" width="${Math.min(plotW - 12, Math.max(260, summary.length * 6.3 + 170))}" height="18" rx="4" fill="rgba(245,158,11,0.16)" stroke="rgba(245,158,11,0.55)" stroke-width="0.9" />`);
     parts.push(`<text x="${padL + 13}" y="${priceTop + 16}" fill="#fcd34d" font-size="10" font-family="ui-monospace, monospace">Plan outside chart range (${escHtml(summary)}) — click ↻ Sync Entry</text>`);
+  }
+
+  // Dedicated Lower Diagnostic Sub-Pane
+  if (hasLower) {
+    renderLowerDiagnosticPane(parts, { padL, W, padR, plotW, subTop, subH, n, xOf, bodyW });
   }
 
   // X-axis date ticks
@@ -1728,13 +2205,11 @@ function renderCandlestickChart() {
   for (let k = 0; k < xTickCount; k += 1) {
     const idx = xTickCount === 1 ? 0 : Math.round((k * (n - 1)) / (xTickCount - 1));
     const cx = xOf(idx);
-    const lbl = candleData.isIntraday
-      ? candles[idx].date
-      : candles[idx].date.replace(/,\s*\d{4}$/, '');
-    parts.push(`<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#64748b" font-size="10" font-family="ui-monospace, monospace">${escHtml(lbl)}</text>`);
+    const lbl = candleData.isIntraday ? candles[idx].date : candles[idx].date.replace(/,\s*\d{4}$/, '');
+    parts.push(`<text x="${cx.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#64748b" font-size="10" font-family="ui-monospace, monospace">${escHtml(lbl)}</text>`);
   }
 
-  // Crosshair group + transparent hit rect for fast zero-redraw hover tracking
+  // Synchronized Crosshair + transparent hit rect
   parts.push(`<g id="candleCrosshair" style="display:none;pointer-events:none;">
     <line id="chVLine" x1="0" y1="${priceTop}" x2="0" y2="${H - padB}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3" />
     <line id="chHLine" x1="${padL}" y1="0" x2="${W - padR}" y2="0" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3" />
@@ -1810,14 +2285,12 @@ async function loadCandlestickChart({ symbol, range } = {}) {
       throw new Error(data?.error || `HTTP ${resp.status}`);
     }
     candleData = data;
-    candleSma20 = computeSmaSeries(data.candles, 20);
-    candleSma50 = computeSmaSeries(data.candles, 50);
-    const bb = computeBollingerSeries(data.candles, 20, 2);
-    candleBbUpper = bb.upper;
-    candleBbLower = bb.lower;
-    candleVwap = computeVwapSeries(data.candles);
-    candleAtr14 = computeAtrSeries(data.candles, 14);
-    candleRsi14 = computeRsiSeries(data.candles, 14);
+    candleInd = computeAllChartIndicators(data.candles);
+    candleSma20 = candleInd.sma20;
+    candleSma50 = candleInd.sma50;
+    candleVwap = candleInd.vwap.vwap;
+    candleAtr14 = candleInd.atr14;
+    candleRsi14 = candleInd.rsi14;
 
     const exchEl = document.getElementById('chartExchLabel');
     const pxEl = document.getElementById('chartLastPrice');
@@ -1931,8 +2404,29 @@ document.querySelectorAll('.chart-toggle[data-overlay]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const key = btn.dataset.overlay;
     candleOverlays[key] = !candleOverlays[key];
-    btn.classList.toggle('on', candleOverlays[key]);
+    syncChartToolbarButtons();
+    renderInstrumentStudioBody();
     renderCandlestickChart();
+    if (candleData?.candles?.length) renderOhlcHud(candleData.candles.length - 1);
+  });
+});
+document.getElementById('btnToggleInstrumentStudio')?.addEventListener('click', () => {
+  const dr = document.getElementById('instrumentStudioDrawer');
+  if (!dr) return;
+  dr.classList.toggle('open');
+  if (dr.classList.contains('open')) renderInstrumentStudioBody();
+});
+document.getElementById('btnCloseInstrumentStudio')?.addEventListener('click', () => {
+  document.getElementById('instrumentStudioDrawer')?.classList.remove('open');
+});
+document.querySelectorAll('[data-inst-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => applyOrthogonalPreset(btn.dataset.instPreset));
+});
+document.querySelectorAll('[data-inst-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    instStudioTab = btn.dataset.instTab;
+    document.querySelectorAll('[data-inst-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+    renderInstrumentStudioBody();
   });
 });
 const btnSyncEntryToLast = document.getElementById('btnSyncEntryToLast');
@@ -2238,6 +2732,12 @@ function analyzeVisibleCandlesSlice(candles, sma20, sma50, startIdx, endIdx) {
     aboxFacts.push(`Plan Levels: ${lvStr}`);
     conceptTopics.push({ label: 'Risk/Reward Box', query: 'What is Visual Risk-to-Reward Box Geometry on a chart?' });
   }
+  if (activeLowerPane !== 'none') {
+    const lowOpt = LOWER_PANE_OPTIONS.find((o) => o.key === activeLowerPane);
+    const lowTxt = formatLowerReadout(e);
+    if (lowTxt) aboxFacts.push(`Sub-Pane: ${lowTxt}`);
+    if (lowOpt?.q) conceptTopics.push({ label: lowOpt.label, query: lowOpt.q });
+  }
   conceptTopics.push({ label: 'Support & Resistance', query: 'What are Support, Resistance and Price Invalidation Levels?' });
   return { aboxFacts, conceptTopics };
 }
@@ -2245,10 +2745,11 @@ function analyzeVisibleCandlesSlice(candles, sma20, sma50, startIdx, endIdx) {
 async function renderChartSvgToPngDataUrl(cropFracX1 = 0, cropFracX2 = 1) {
   const svg = document.getElementById('candleChartSvg');
   if (!svg) return '';
+  const svgH = candleLayout?.H || 310;
   const clone = svg.cloneNode(true);
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   clone.setAttribute('width', '920');
-  clone.setAttribute('height', '310');
+  clone.setAttribute('height', String(svgH));
   // Remove hidden crosshair from exported snapshot
   const ch = clone.querySelector('#candleCrosshair');
   if (ch) ch.remove();
@@ -2267,7 +2768,7 @@ async function renderChartSvgToPngDataUrl(cropFracX1 = 0, cropFracX2 = 1) {
         const headerH = 34;
         const canvas = document.createElement('canvas');
         canvas.width = sw;
-        canvas.height = 310 + headerH;
+        canvas.height = svgH + headerH;
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = '#09101d';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -2278,7 +2779,7 @@ async function renderChartSvgToPngDataUrl(cropFracX1 = 0, cropFracX2 = 1) {
         const sym = candleData?.symbol || document.getElementById('f_symbol')?.value || 'AAPL';
         const px = candleData?.regularMarketPrice ? `$${Number(candleData.regularMarketPrice).toFixed(2)}` : '';
         ctx.fillText(`NEEV TRADE LAB · ${sym} ${px} · ${(candleRange || '3mo').toUpperCase()} SNAPSHOT`, 10, 22);
-        ctx.drawImage(img, sx, 0, sw, 310, 0, headerH, sw, 310);
+        ctx.drawImage(img, sx, 0, sw, svgH, 0, headerH, sw, svgH);
         URL.revokeObjectURL(blobUrl);
         resolve(canvas.toDataURL('image/png'));
       } catch {
@@ -2783,5 +3284,7 @@ updateStrategyVisibility();
 updateModeUI();
 refreshScoreboard();
 updateTutorScreenContext();
+syncChartToolbarButtons();
+renderInstrumentStudioBody();
 loadCandlestickChart();
 refreshLiveTboxGraph();
